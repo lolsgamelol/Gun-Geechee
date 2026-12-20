@@ -68,11 +68,13 @@
   <p class="tag">— <b>CROSSROADS BLUES</b> —</p>
   <ul class="how">
     <li><b>One night at the crossroads.</b> From nine o'clock to midnight, Buh Wolf, hellhounds, buzzards, razorbacks and worse come down the four roads, a wave every quarter hour. Live to midnight and Old Scratch himself comes to play. A pistol in each hand; hold the grips to keep hold of them.</li>
-    <li><b>Let go to reload.</b> Relax your grip and the gun drops. Make a throwing motion as you let go and it flies: a thrown gun that hits is a <b>GUN FU</b> kill.</li>
+    <li><b>Let go to reload.</b> Relax your grip and the gun drops. Each hand gets a new gun at most every <b>4 seconds</b>: let go sooner and you wait, with that hand free for your tea or your lighter.</li>
     <li><b>Catch your reload.</b> A fresh gun is tossed at your hand. Squeeze the grip as the ring closes around your hand. Miss it and it turns up in your hand a second later.</li>
+    <li><b>Empowered round and skill shots.</b> The first round in every gun does double damage (its sight glows gold). Snap onto a foe the moment it shows, drop it fast with no misses, and it's a <b>SKILL SHOT</b>: it builds cigar.</li>
+    <li><b>The deck.</b> Gates lead to GUN, LIGHTER or SWEET TEA cards. <b>Double edge</b> cards bless you and curse you; take a curse and its blessing is gone for good. They unlock <b>abilities</b> (throwing guns, the lighter, the jar) and then <b>techniques</b>.</li>
     <li><b>Ride the cage.</b> After each wave a birdcage elevator drops round you. The sides on your left and right are gates offering <span class="h">Soul</span>, <span class="m">Mojo</span> or <span class="g">Iron</span>: turn, shoot one, and ride down to the next wave. Clear it to claim the boon, then shoot 1 of 3 handbills. After wave 4 one gate leads to Raw Head, if you dare; after wave 6, to the juke joint, where headshots, thrown guns and perfect catches buy a hot plate, a song or a deal. The Boll Weevil Queen waits below wave 7 whichever gate you take.</li>
     <li><b>Smoke time.</b> Kills earn mojo, banked as cigars. When one's ready, let go of a gun and <b>pull that hand's trigger</b>: your lighter comes out and a cigar turns up in your mouth. Hold the flame to its tip and the world slows down until it burns down, then it cools off for 10 seconds.</li>
-    <li><b>Sweet tea.</b> Your soul only comes back if you drink it. Kills and boons pour sweet tea into the jar on your belt: with a free hand, <b>squeeze the grip at your waist</b> to take it and hold it to your lips. A hand holding the jar or the lighter can't catch: the gun bounces off and turns up once it's free.</li>
+    <li><b>Sweet tea.</b> Your soul only comes back if you drink it. Kills and boons pour sweet tea into the jar on your belt: with a free hand, <b>squeeze the grip at your hip</b> to take it and hold it to your lips (it hangs on whichever hip you pick below, or let go of it by your other hip to move it). A hand holding the jar or the lighter can't catch: the gun bounces off and turns up once it's free.</li>
   </ul>
   <div class="opts">
     <label><input type="checkbox" id="optLaser" checked> Lantern sights</label>
@@ -81,6 +83,7 @@
     <label><input type="checkbox" id="optFilm" checked> Old film look</label>
     <label><input type="checkbox" id="optMotion" checked> Elevator motion</label>
     <label><input type="checkbox" id="optVoice" checked> Narrator</label>
+    <label>Sweet tea on my <select id="optJar"><option value="left">left</option><option value="right">right</option></select> hip</label>
   </div>
   <div class="modes">
     <button id="modeFight">FIGHT<small>waves, the cage, boons</small></button>
@@ -119,8 +122,16 @@ const CFG = {
   stopDist: 0.95,     // monsters stop this close to attack
   baseHP: 100,
   slowScale: 0.22,    // world speed during bullet time
+  reloadCD: 4.0,      // a hand can't get another reload until this long after its last
+  empMult: 2.0,       // the first round in every gun: EMPOWERED, double damage
+  assistCone: 0.021,  // radians: a shot this close to a foe bends onto it (about 20 cm at 10 m)
+  range: 28,          // metres a bullet carries
+  skillSight: 0.5,    // a SKILL SHOT: the foe in sight no longer than this before your first hit...
+  quickScope: 0.1,    // ...that hit fired within this long of your sights landing on it, and no misses since it showed
+  sightAngle: 0.6,    // radians off your gaze that still counts as in sight
+  skillMojo: 20,      // what a skill shot builds toward a cigar
   slowDuration: 6.0,  // seconds of bullet time per 100 meter
-  btCooldown: 10.0,   // seconds after bullet time ends before you can trigger it again (the meter still charges)
+  btCooldown: 12.0,   // seconds after smoke time ends before you can trigger it again (the meter still charges)
   throwSpeed: 1.4,    // hand speed (m/s) as you let go that counts as a throw
   tossDelay: 0.22,    // pause after letting go before the reload gun is tossed
   tossTime: 0.7,      // flight time of the reload gun
@@ -203,43 +214,115 @@ function clockText(min) {
   return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
 }
 
-// ---------------------------------------------------------------- roguelike: the cage + boons
+// ---------------------------------------------------------------- roguelike: the cage + the deck
 const CATS = {
-  health: { name: 'SOUL', color: '#d8574c', ink: '#8c2424', hex: 0xc0453c },
-  meter:  { name: 'MOJO', color: '#e3aa3e', ink: '#9a6410', hex: 0xd89a2c },
-  gun:    { name: 'IRON', color: '#86b3d1', ink: '#2c5574', hex: 0x5f8fb0 },
-  relic:  { name: 'RELIC', color: '#d9cfb0', ink: '#5a4a30', hex: 0xd4c9ab },   // only Raw Head gives these
+  gun:     { name: 'GUN',       color: '#86b3d1', ink: '#2c5574', hex: 0x5f8fb0 },
+  lighter: { name: 'LIGHTER',   color: '#e3aa3e', ink: '#9a6410', hex: 0xd89a2c },
+  tea:     { name: 'SWEET TEA', color: '#d98a4c', ink: '#7a3c0e', hex: 0xc0702c },
+  relic:   { name: 'RELIC',     color: '#d9cfb0', ink: '#5a4a30', hex: 0xd4c9ab },   // only Raw Head gives these
+  health:  { name: 'SOUL',      color: '#d8574c', ink: '#8c2424', hex: 0xc0453c },   // HUD colours
+  meter:   { name: 'MOJO',      color: '#e3aa3e', ink: '#9a6410', hex: 0xd89a2c },
+  curse:   { name: 'CURSE',     color: '#d8574c', ink: '#8c2424', hex: 0xc0453c },
 };
-const GATE_CATS = ['health', 'meter', 'gun'];
-const TUNE = {                     // value at boon level [0, I, II, III]
-  leech:     [0, 0.5, 1, 1.5],     // HP per shot that hits
-  headHeal:  [0, 4, 7, 10],        // HP per headshot
-  waveHeal:  [0, 25, 40, 55],      // % of max HP when you clear a wave
-  hitMeter:  [0, 2, 3.5, 5],       // meter per shot that hits
-  hurtMeter: [0, 40, 65, 90],      // meter when you get hit
-  headMeter: [0, 8, 13, 18],       // meter per headshot
-  regen:     [0, 2, 3.5, 5],       // meter per second during waves
-  cryoTime:  [0, 2.5, 3, 3.5],     // seconds a cryo round freezes
-};
+const GATE_CATS = ['gun', 'lighter', 'tea'];
+const TUNE = { cryoTime: [2.5, 2.5, 3, 3.5] };     // seconds a freeze holds
 const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V'];
-const BOONS = [
-  { id: 'vitality',   cat: 'health', name: 'CONQUEROR ROOT', short: 'CONQUEROR', max: 4, lines: L => ['+25 MAX SOUL', 'AND 25 IN YOUR JAR'] },
-  { id: 'leech',      cat: 'health', name: 'TOLL ROAD',      short: 'TOLL ROAD', max: 3, lines: L => ['EVERY HIT POURS TEA', `+${TUNE.leech[L]} SOUL PER HIT`] },
-  { id: 'headhunter', cat: 'health', name: 'DEAD EYE',       short: 'DEAD EYE',  max: 3, lines: L => ['HEADSHOTS POUR TEA', `+${TUNE.headHeal[L]} SOUL EACH`] },
-  { id: 'secondwind', cat: 'health', name: 'SWEET HOME',     short: 'SWEET HOME', max: 3, lines: L => ['CLEARING A WAVE POURS TEA', `${TUNE.waveHeal[L]}% OF MAX SOUL`] },
-  { id: 'reservoir',  cat: 'meter',  name: 'CIGAR BOX',      short: 'CIGAR BOX', max: 2, lines: L => ['ROOM FOR ANOTHER CIGAR', `${1 + L} CIGARS`] },
-  { id: 'momentum',   cat: 'meter',  name: 'HOT STREAK',     short: 'HOT STREAK', max: 3, lines: L => ['EVERY HIT GIVES MOJO', `+${TUNE.hitMeter[L]} PER HIT`] },
-  { id: 'adrenaline', cat: 'meter',  name: 'HARD LUCK',      short: 'HARD LUCK', max: 3, lines: L => ['GETTING HIT GIVES MOJO', `+${TUNE.hurtMeter[L]} PER HIT`] },
-  { id: 'focus',      cat: 'meter',  name: "DEVIL'S EYE",    short: "DEVIL'S EYE", max: 3, lines: L => ['HEADSHOTS GIVE MOJO', `+${TUNE.headMeter[L]} EACH`] },
-  { id: 'stopwatch',  cat: 'meter',  name: 'SLOW BURN',      short: 'SLOW BURN', max: 3, lines: L => ['MOJO FILLS BY ITSELF', `+${TUNE.regen[L]} PER SECOND`] },
-  { id: 'hollow',     cat: 'gun',    name: 'HEAVY SLUGS',    short: 'SLUGS',     max: 4, lines: L => ['MORE DAMAGE', `+${25 * L}% TOTAL`] },
-  { id: 'mags',       cat: 'gun',    name: 'BIG CYLINDER',   short: 'CYLINDER',  max: 3, lines: L => ['MORE ROUNDS IN EVERY GUN', `+${50 * L}% TOTAL`] },
-  { id: 'gold',       cat: 'gun',    name: 'SILVER BULLET',  short: 'SILVER',    max: 3, lines: L => ['KILLS EVERYTHING IN ITS PATH', `${5 * L}% OF SHOTS`] },
-  { id: 'cryo',       cat: 'gun',    name: 'HAINT BLUE',     short: 'HAINT',     max: 3, lines: L => [L === 1 ? 'FIRST SHOT OF EACH GUN HEXES' : `FIRST ${L} SHOTS OF EACH GUN HEX`, `FROZEN ${TUNE.cryoTime[L]} SECONDS`] },
-  { id: 'hair',       cat: 'gun',    name: 'FAN THE HAMMER', short: 'FAN',       max: 3, lines: L => ['FASTER FIRE RATE', `+${25 * L}% TOTAL`] },
-  { id: 'tusk',       cat: 'relic',  name: "RAW HEAD'S TUSK", short: 'TUSK',     max: 1, lines: L => ['THROWN GUNS GO STRAIGHT', 'THROUGH EVERY FOE'] },
-  { id: 'charm',      cat: 'relic',  name: 'BONE CHARM',     short: 'CHARM',     max: 1, lines: L => ['ONCE A WAVE A KILLING BLOW', 'LEAVES YOU ON 1 SOUL'] },
+const BOONS = [                    // relics: off Raw Head's bones
+  { id: 'tusk',  cat: 'relic', name: "RAW HEAD'S TUSK", short: 'TUSK',  max: 1, lines: L => ['YOU CAN THROW GUNS, AND THEY', 'GO STRAIGHT THROUGH EVERY FOE'] },
+  { id: 'charm', cat: 'relic', name: 'BONE CHARM',      short: 'CHARM', max: 1, lines: L => ['ONCE A WAVE A KILLING BLOW', 'LEAVES YOU ON 1 SOUL'] },
 ];
+// The cage pays out in cards: shoot a GUN, LIGHTER or SWEET TEA gate, clear the next wave, and pick 1 of 3 cards of that kind.
+//  DOUBLE EDGE  a blessing of that kind, with a curse drawn at random from any of the three. Take a curse and its mirrored
+//               blessing is gone for the night, so the deck only gets shorter. A blessing stacks up to three times; a curse comes once.
+//  ABILITY      one for every double edge card of that kind you've taken (one gun double edge: one gun ability; two: another)
+//  TECHNIQUE    once you've a double edge card and an ability of that kind
+// Numbers nobody set are +50% a stack (curses: a third off).
+const DECK = { maxStack: 3, step: 1.5 };
+const BLESS = [
+  { id: 'g_first',  cat: 'gun', name: 'HEAVY FIRST ROUND', lines: ['THE EMPOWERED ROUND HITS HARDER', '+50% DAMAGE'] },
+  { id: 'g_rounds', cat: 'gun', name: 'BIG CYLINDER',      lines: ['MORE ROUNDS IN EVERY GUN', '+50% ROUNDS'] },
+  { id: 'g_rate',   cat: 'gun', name: 'FAN THE HAMMER',    lines: ['YOU FIRE FASTER', '+50% FIRE RATE'] },
+  { id: 'g_cone',   cat: 'gun', name: 'TRUE AIM',          lines: ['BULLETS BEND ONTO FOES', 'A 50% WIDER CONE'] },
+  { id: 'g_recall', cat: 'gun', name: 'QUICK TOSS',        lines: ['YOUR RELOADS FLY IN FASTER', '+50% SPEED'] },
+  { id: 'g_cd',     cat: 'gun', name: 'OILED ACTION',      lines: ['SHORTER RELOAD COOLDOWN', 'A THIRD OFF'] },
+  { id: 'g_range',  cat: 'gun', name: 'LONG BARREL',       lines: ['YOUR BULLETS CARRY FARTHER', '+50% RANGE'] },
+  { id: 'g_catch',  cat: 'gun', name: 'SURE HANDS',        lines: ['CATCHES BUILD CIGARS', 'PERFECT +12 MOJO, GOOD +5'] },
+  { id: 'l_long',   cat: 'lighter', name: 'SLOW BURN',     lines: ['SMOKE TIME LASTS LONGER', '+50%'] },
+  { id: 'l_cap',    cat: 'lighter', name: 'CIGAR BOX',     lines: ['ROOM FOR ANOTHER CIGAR', '+1 CIGAR'] },
+  { id: 'l_cd',     cat: 'lighter', name: 'FRESH FLINT',   lines: ['THE LIGHTER COOLS DOWN FASTER', '-2 SECONDS'] },
+  { id: 'l_first',  cat: 'lighter', name: 'HOT ROUND',     lines: ['THE EMPOWERED ROUND HITS HARDER', '+50% DAMAGE'] },
+  { id: 'l_skill',  cat: 'lighter', name: 'SHARP EYE',     lines: ['SKILL SHOTS BUILD MORE CIGAR', '+50% MOJO'] },
+  { id: 'l_rate',   cat: 'lighter', name: 'QUICK HANDS',   lines: ['YOU FIRE FASTER', '+50% FIRE RATE'] },
+  { id: 'l_tea',    cat: 'lighter', name: 'SWEET SMOKE',   lines: ['LIGHTING A CIGAR POURS TEA', '+15 TEA'] },
+  { id: 'l_hit',    cat: 'lighter', name: 'HARD LUCK',     lines: ['GETTING HIT BUILDS CIGAR', '+25 MOJO A HIT'] },
+  { id: 't_wave',   cat: 'tea', name: 'SWEET HOME',        lines: ['CLEARING A WAVE POURS TEA', '+15 TEA'] },
+  { id: 't_first',  cat: 'tea', name: 'FIRST SIP',         lines: ['EMPOWERED HITS POUR TEA', '+3 TEA'] },
+  { id: 't_leech',  cat: 'tea', name: 'TOLL ROAD',         lines: ['EVERY HIT POURS TEA', '+0.5 TEA'] },
+  { id: 't_head',   cat: 'tea', name: 'DEAD EYE',          lines: ['HEADSHOTS POUR TEA', '+3 TEA'] },
+  { id: 't_cigar',  cat: 'tea', name: 'SMOKE AND SUGAR',   lines: ['DRINKING BUILDS CIGAR', '+0.5 MOJO A SOUL'] },
+  { id: 't_fast',   cat: 'tea', name: 'BIG GULPS',         lines: ['YOU DRINK FASTER', '+50%'] },
+  { id: 't_cap',    cat: 'tea', name: 'BIGGER JAR',        lines: ['THE JAR HOLDS MORE', '+50%'] },
+  { id: 't_cd',     cat: 'tea', name: 'QUICK REFILL',      lines: ['THE JAR COOLS DOWN FASTER', '-1 SECOND'] },
+];
+const CURSE = [                    // each one's id is its mirrored blessing's, with _c on the end
+  { id: 'g_first_c',  cat: 'gun', name: 'LIGHT LOADS',     line: 'EVERY BULLET HITS A THIRD SOFTER' },
+  { id: 'g_rounds_c', cat: 'gun', name: 'SHORT CYLINDER',  line: 'A THIRD FEWER ROUNDS' },
+  { id: 'g_rate_c',   cat: 'gun', name: 'STIFF HAMMER',    line: 'YOU FIRE A THIRD SLOWER' },
+  { id: 'g_cone_c',   cat: 'gun', name: 'CROSS-EYED',      line: 'A NARROWER AIM CONE' },
+  { id: 'g_recall_c', cat: 'gun', name: 'LAZY TOSS',       line: 'YOUR RELOADS FLY IN SLOWER' },
+  { id: 'g_cd_c',     cat: 'gun', name: 'RUSTY ACTION',    line: 'RELOAD COOLDOWN +50%' },
+  { id: 'g_range_c',  cat: 'gun', name: 'SAWN OFF',        line: 'A THIRD LESS RANGE' },
+  { id: 'g_catch_c',  cat: 'gun', name: 'BUTTERFINGERS',   line: 'A DROPPED RELOAD HURTS YOU 5' },
+  { id: 'l_long_c',   cat: 'lighter', name: 'QUICK BURN',  line: 'SMOKE TIME A THIRD SHORTER' },
+  { id: 'l_cap_c',    cat: 'lighter', name: 'THIN CASE',   line: 'ONE CIGAR FEWER' },
+  { id: 'l_cd_c',     cat: 'lighter', name: 'WORN FLINT',  line: 'LIGHTER COOLDOWN +2 SECONDS' },
+  { id: 'l_first_c',  cat: 'lighter', name: 'WET POWDER',  line: 'EVERY BULLET HITS A THIRD SOFTER' },
+  { id: 'l_skill_c',  cat: 'lighter', name: 'DULL EYE',    line: 'SKILL SHOTS BUILD NO CIGAR' },
+  { id: 'l_rate_c',   cat: 'lighter', name: 'SLOW HANDS',  line: 'YOU FIRE A THIRD SLOWER' },
+  { id: 'l_tea_c',    cat: 'lighter', name: 'BITTER SMOKE', line: 'LIGHTING A CIGAR SPILLS 15 TEA' },
+  { id: 'l_hit_c',    cat: 'lighter', name: 'BAD LUCK',    line: 'GETTING HIT COSTS 25 MOJO' },
+  { id: 't_wave_c',   cat: 'tea', name: 'LEAKY JAR',       line: 'CLEARING A WAVE SPILLS 15 TEA' },
+  { id: 't_first_c',  cat: 'tea', name: 'FIRST SPILL',     line: 'EMPOWERED SHOTS SPILL 3 TEA' },
+  { id: 't_leech_c',  cat: 'tea', name: 'CRACKED JAR',     line: 'EVERY SHOT SPILLS 0.3 TEA' },
+  { id: 't_head_c',   cat: 'tea', name: 'SORE HEAD',       line: 'HEADSHOTS SPILL 3 TEA' },
+  { id: 't_cigar_c',  cat: 'tea', name: 'SOUR STOMACH',    line: 'DRINKING COSTS 0.5 MOJO A SOUL' },
+  { id: 't_fast_c',   cat: 'tea', name: 'SMALL SIPS',      line: 'YOU DRINK A THIRD SLOWER' },
+  { id: 't_cap_c',    cat: 'tea', name: 'SMALL JAR',       line: 'THE JAR HOLDS A THIRD LESS' },
+  { id: 't_cd_c',     cat: 'tea', name: 'SLOW REFILL',     line: 'JAR COOLDOWN +1 SECOND' },
+];
+const ABIL = [
+  { id: 'a_throw',        cat: 'gun', name: 'THROW GUN',     lines: ['SWING AND LET GO TO THROW A GUN', 'BREAKS ARMOUR AND STUNS'] },
+  { id: 'a_ambidex',      cat: 'gun', name: 'AMBIDEX',       lines: ['RELOAD ONE HAND, THEN THE OTHER', 'EACH SWAP HALVES THE COOLDOWN'] },
+  { id: 'a_shootgun',     cat: 'gun', name: 'SHOOT GUN',     lines: ['SHOOT A GUN OUT OF THE AIR', 'IT RICOCHETS: X2 ON ANOTHER ROAD'] },
+  { id: 'a_buck',         cat: 'gun', name: 'GUN BUCK',      lines: ['THE FIRST STUN ON EACH FOE', 'LASTS TWICE AS LONG'] },
+  { id: 'a_throwlighter', cat: 'lighter', name: 'THROW LIGHTER', lines: ['SWING AND LET GO OF THE TRIGGER', 'STUNS AND SETS THEM BURNING'] },
+  { id: 'a_shootlighter', cat: 'lighter', name: 'SHOOT LIGHTER', lines: ['SHOOT YOUR LIGHTER IN THE AIR', 'IT GOES UP: BIG DAMAGE ALL ROUND'] },
+  { id: 'a_reverse',      cat: 'lighter', name: 'REVERSE TIME',  lines: ['KEEP THE FLAME ON A LIT CIGAR', 'BURNS TWO: LONGER AND SLOWER'] },
+  { id: 'a_hottea',       cat: 'lighter', name: 'HOT TEA',       lines: ['HOLD THE FLAME TO YOUR JAR', 'HOT TEA HEALS 50% MORE'] },
+  { id: 'a_throwjar',     cat: 'tea', name: 'THROW JAR',     lines: ['SWING AND LET GO OF THE JAR', 'STUNS AND SLOWS THEM BY HALF'] },
+  { id: 'a_shootjar',     cat: 'tea', name: 'SHOOT JAR',     lines: ['SHOOT YOUR JAR IN THE AIR', 'A MIST SLOWS THEM: 1 SECOND A TEA'] },
+  { id: 'a_cooloff',      cat: 'tea', name: 'COOL OFF',      lines: ['WHILE A GUN OR THE LIGHTER COOLS', 'THE JAR FILLS 1 TEA A SECOND'] },
+  { id: 'a_slip',         cat: 'tea', name: 'SLIP',          lines: ['A THROWN JAR THAT HITS THE ROAD', 'LEAVES A SLICK: 1 SECOND A TEA'] },
+];
+const TECH = [
+  { id: 't_silver',     cat: 'gun', name: 'SILVER BULLET',    lines: ['EMPOWERED ROUNDS: 10% CHANCE', 'TO PIERCE FOR +200% DAMAGE'] },
+  { id: 't_afterburn',  cat: 'gun', name: 'AFTER BURN',       lines: ['EVERY HIT LANDS AGAIN AT HALF', 'HALF A SECOND LATER'] },
+  { id: 't_freeze',     cat: 'gun', name: 'CHANCE TO FREEZE', lines: ['ONE HIT IN TEN', 'FREEZES THEM SOLID'] },
+  { id: 't_lightning',  cat: 'gun', name: 'LIGHTNING BULLET', lines: ['QUICK SHOTS', 'DO 50% MORE DAMAGE'] },
+  { id: 't_perfect',    cat: 'lighter', name: 'PERFECT CATCH', lines: ['PERFECT CATCHES', 'BUILD 15 MOJO'] },
+  { id: 't_clarity',    cat: 'lighter', name: 'CLARITY',       lines: ['WITH YOUR CIGARS FULL, EMPOWERED', 'SHOTS: 10% FREE SMOKE TIME'] },
+  { id: 't_holy',       cat: 'lighter', name: 'HOLY SMOKES',   lines: ['WHILE YOUR CIGAR BURNS', 'EVERY ROUND IS EMPOWERED'] },
+  { id: 't_smoked',     cat: 'lighter', name: 'SMOKED',        lines: ['SKILL SHOTS', 'GIVE AN EXTRA CIGAR'] },
+  { id: 't_tooth',      cat: 'tea', name: 'SWEET TOOTH',      lines: ['WHILE YOU DRINK', 'YOUR SHOTS DO DOUBLE DAMAGE'] },
+  { id: 't_lemon',      cat: 'tea', name: 'LEMON FRESH',      lines: ['YOUR FIRST CATCH AFTER A DRINK', 'POURS BACK 5 TEA'] },
+  { id: 't_smokedrink', cat: 'tea', name: 'SMOKE DRINK',      lines: ['DRINKING IN SMOKE TIME', 'HEALS 150%'] },
+  { id: 't_heavy',      cat: 'tea', name: 'HEAVY DRINKER',    lines: ['EVERY 5 TEA YOU DRINK', '+1 MAX SOUL'] },
+];
+function bl(id) { return (game.bless && game.bless[id]) || 0; }        // blessing stacks
+function cu(id) { return game.curse && game.curse[id] ? 1 : 0; }       // curse taken
+function ab(id) { return !!(game.abil && game.abil[id]); }              // ability
+function te(id) { return !!(game.tech && game.tech[id]); }              // technique
+const up = (b, c) => Math.pow(DECK.step, b - c);                       // +50% a blessing stack, a third off a curse
 const SONGS = {      // the jukebox: a nickel buys the rest of the night a different feel
   fast:     { name: 'A FAST NUMBER',   lines: ['YOU FIRE A QUARTER FASTER', 'BUT THEY COME FASTER TOO'] },
   slowdrag: { name: 'A SLOW DRAG',     lines: ['MOJO FILLS HALF AGAIN AS FAST', 'FEWER FOES, BUT TOUGHER'] },
@@ -269,7 +352,8 @@ const game = {
   wave: 0, waveCfg: null, hp: CFG.baseHP, score: 0, kills: 0, headshots: 0, throwKills: 0, goldKills: 0, perfects: 0,
   combo: 0, bestCombo: 0, lastKillT: -99, recentKills: [],
   meter: 0, slow: 0, timeScale: 1, invuln: 0, hurtFx: 0, nextBeat: 0, healAcc: 0, healT: 0, hintEmpty: false, btCool: 0, btWasUsable: false,
-  tea: 0, teaAcc: 0, teaT: 0,
+  tea: 0, teaAcc: 0, teaT: 0, bless: {}, curse: {}, abil: {}, tech: {}, deCount: { gun: 0, lighter: 0, tea: 0 }, heavyMax: 0, drunk: 0, skills: 0, lastMissT: -99,
+  lastReloadSide: null, deep: false, slowTotal: 0, dealWas: 0,
   spawnQueue: [], spawnTimer: 0, pending: null, choice: null, boons: {},
   center: new THREE.Vector3(), front: new THREE.Vector3(0, 0, -1), right: new THREE.Vector3(1, 0, 0),
   dirs: [new THREE.Vector3(0, 0, -1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(-1, 0, 0)],
@@ -281,23 +365,25 @@ const game = {
   dealOffer: null, plates: 0, runTime: 0,
 };
 const lv = id => game.boons[id] || 0;
-const stat = {
-  maxHP: () => CFG.baseHP + 25 * lv('vitality'),
-  maxMeter: () => 100 + 100 * lv('reservoir'),           // one cigar, and one more for each CIGAR BOX
-  teaCap: () => stat.maxHP() * KIT.teaCap,
-  dmgMult: () => 1 + 0.25 * lv('hollow'),
-  ammoMult: () => 1 + 0.5 * lv('mags'),
-  rateMult: () => 1 + 0.25 * lv('hair') + (game.song === 'fast' ? 0.25 : 0),
-  goldChance: () => 0.05 * lv('gold'),
-  cryoShots: () => lv('cryo'),
-  cryoTime: () => TUNE.cryoTime[lv('cryo')] || 2.5,
-  leech: () => TUNE.leech[lv('leech')],
-  headHeal: () => TUNE.headHeal[lv('headhunter')],
-  waveHeal: () => TUNE.waveHeal[lv('secondwind')] / 100,
-  hitMeter: () => TUNE.hitMeter[lv('momentum')],
-  hurtMeter: () => TUNE.hurtMeter[lv('adrenaline')],
-  headMeter: () => TUNE.headMeter[lv('focus')],
-  regen: () => TUNE.regen[lv('stopwatch')],
+const stat = {                     // everything the deck changes, worked out fresh each time it's asked
+  maxHP: () => CFG.baseHP + (game.heavyMax || 0),
+  cigars: () => Math.max(1, 2 + bl('l_cap') - cu('l_cap_c')),
+  maxMeter: () => KIT.cigar * stat.cigars(),
+  teaCap: () => stat.maxHP() * KIT.teaCap * up(bl('t_cap'), cu('t_cap_c')),
+  dmgMult: () => up(0, cu('g_first_c') + cu('l_first_c')) * (game.song === 'lowdown' ? 1 : 1),
+  empMult: () => CFG.empMult * up(bl('g_first') + bl('l_first'), 0),
+  ammoMult: () => up(bl('g_rounds'), cu('g_rounds_c')),
+  rateMult: () => up(bl('g_rate') + bl('l_rate'), cu('g_rate_c') + cu('l_rate_c')) * (game.song === 'fast' ? 1.25 : 1),
+  cone: () => CFG.assistCone * up(bl('g_cone'), cu('g_cone_c')),
+  tossMult: () => up(cu('g_recall_c'), bl('g_recall')),                 // how long a reload takes to fly to you
+  reloadCD: () => CFG.reloadCD * up(cu('g_cd_c'), bl('g_cd')),
+  range: () => CFG.range * up(bl('g_range'), cu('g_range_c')),
+  smokeTime: () => CFG.slowDuration * up(bl('l_long'), cu('l_long_c')),
+  lighterCD: () => Math.max(3, CFG.btCooldown - 2 * bl('l_cd') + 2 * cu('l_cd_c')),
+  teaCD: () => Math.max(2, KIT.teaCD - bl('t_cd') + cu('t_cd_c')),
+  drinkRate: () => KIT.drinkRate * up(bl('t_fast'), cu('t_fast_c')),
+  skillMojo: () => cu('l_skill_c') ? 0 : CFG.skillMojo * up(bl('l_skill'), 0),
+  cryoTime: () => TUNE.cryoTime[0],
 };
 const monsters = [];
 const thrownGuns = [];
@@ -326,8 +412,8 @@ function setMenuMode(m) {
   menuMode = m;
   $('modeFight').classList.toggle('on', m === 'fight'); $('modeRelax').classList.toggle('on', m === 'relax');
   $('modeNote').textContent = m === 'relax'
-    ? 'No monsters. A short walkthrough of the moves: catch your reloads, let go, throw, shoot targets. The toss starts slow and speeds up to fight speed as you get it. Shoot the FIGHT sign when you are ready.'
-    : 'Nine o\'clock to midnight: thirteen waves, the Boll Weevil Queen, and Old Scratch at the end. Ride the cage down after each wave and build your boons.';
+    ? 'No monsters. A short walkthrough of the moves: catch your reloads, let go, shoot targets with your empowered first round. The toss starts slow and speeds up to fight speed as you get it. Shoot the FIGHT sign when you are ready.'
+    : 'Nine o\'clock to midnight: thirteen waves, the Boll Weevil Queen, and Old Scratch at the end. Ride the cage down after each wave and build your deck.';
   try { localStorage.setItem('gunfu_mode', m); } catch (e) { /* storage blocked */ }
 }
 $('modeFight').addEventListener('click', () => setMenuMode('fight'));
@@ -571,6 +657,23 @@ function drawIcon(c, cat, x, y, s, color) {   // woodcut-style icons: SOUL heart
     c.beginPath(); c.moveTo(0, cy); c.lineTo(0, cy - R * 0.62); c.stroke();
     c.beginPath(); c.moveTo(0, cy); c.lineTo(R * 0.4, cy + R * 0.14); c.stroke();
     c.beginPath(); c.arc(0, cy, s * 0.04, 0, Math.PI * 2); c.fill();
+  } else if (cat === 'lighter') {                // a flip-top lighter, lit
+    const u = s / 100;
+    roundRect(c, -24 * u, -6 * u, 48 * u, 56 * u, 7 * u); c.fill();
+    c.fillRect(-16 * u, -26 * u, 26 * u, 20 * u);
+    c.save(); c.translate(24 * u, -6 * u); c.rotate(0.55); roundRect(c, -2 * u, -22 * u, 15 * u, 24 * u, 4 * u); c.fill(); c.restore();
+    c.fillStyle = PAL.paper; for (const [x, y] of [[-10, -20], [-2, -20], [6, -20], [-10, -12], [-2, -12], [6, -12]]) { c.beginPath(); c.arc(x * u, y * u, 2.2 * u, 0, Math.PI * 2); c.fill(); }
+    c.fillStyle = color; c.beginPath(); c.moveTo(-3 * u, -30 * u); c.bezierCurveTo(-18 * u, -44 * u, -6 * u, -60 * u, -3 * u, -70 * u); c.bezierCurveTo(6 * u, -58 * u, 14 * u, -44 * u, -3 * u, -30 * u); c.fill();
+    c.strokeStyle = 'rgba(244,234,210,0.4)'; c.lineWidth = 3 * u; c.beginPath(); c.moveTo(-16 * u, 4 * u); c.lineTo(-16 * u, 40 * u); c.stroke();
+  } else if (cat === 'tea') {                    // a jar of sweet tea with a lemon slice
+    const u = s / 100; c.lineWidth = 5 * u;
+    roundRect(c, -29 * u, -34 * u, 58 * u, 84 * u, 11 * u); c.stroke();
+    c.fillRect(-25 * u, -46 * u, 50 * u, 12 * u);
+    roundRect(c, -24 * u, -6 * u, 48 * u, 51 * u, 7 * u); c.fill();
+    c.fillStyle = PAL.paper; c.beginPath(); c.arc(9 * u, -8 * u, 13 * u, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = color; c.lineWidth = 2.2 * u;
+    for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2; c.beginPath(); c.moveTo(9 * u, -8 * u); c.lineTo(9 * u + Math.cos(a) * 11 * u, -8 * u + Math.sin(a) * 11 * u); c.stroke(); }
+    c.strokeStyle = 'rgba(244,234,210,0.45)'; c.lineWidth = 3 * u; c.beginPath(); c.moveTo(-19 * u, -24 * u); c.lineTo(-19 * u, 32 * u); c.stroke();
   } else if (cat === 'relic') {                  // a boar's tusk on a cord
     const u = s / 100; c.lineWidth = 4 * u;
     c.beginPath(); c.moveTo(-30 * u, -44 * u); c.quadraticCurveTo(0, -62 * u, 30 * u, -44 * u); c.stroke();
@@ -645,7 +748,15 @@ function makeFlashTexture() {
   x.closePath(); x.fill();
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
-function boonTags() { return BOONS.filter(b => lv(b.id) > 0).map(b => ({ text: `${b.short} ${ROMAN[lv(b.id)]}`, color: CATS[b.cat].color, ink: CATS[b.cat].ink })); }
+function boonTags() {               // what you're carrying: blessings, abilities, techniques, relics, then the curses
+  const t = [], tag = (text, cat) => t.push({ text, color: CATS[cat].color, ink: CATS[cat].ink });
+  for (const b of BLESS) if (bl(b.id)) tag(`${b.name} ${ROMAN[bl(b.id)]}`, b.cat);
+  for (const a of ABIL) if (ab(a.id)) tag(a.name, a.cat);
+  for (const x of TECH) if (te(x.id)) tag(x.name, x.cat);
+  for (const b of BOONS) if (lv(b.id)) tag(b.short, b.cat);
+  for (const c of CURSE) if (cu(c.id)) tag(c.name, 'curse');
+  return t;
+}
 function drawTags(c, tags, x, y, maxW, size) {
   let s = size, total = 0;
   for (;;) {
@@ -854,8 +965,7 @@ class Gun {
   constructor(type) {
     this.type = type; this.def = GUNS[type];
     this.maxAmmo = Math.max(1, Math.round(this.def.ammo * stat.ammoMult())); this.ammo = this.maxAmmo;
-    this.goldNext = Math.random() < stat.goldChance();     // GOLD BULLET boon: is the chambered round gold?
-    this.freezeLeft = stat.cryoShots();                      // CRYO ROUND boon: first N shots freeze
+    this.emp = true;                                         // the first round in every gun is EMPOWERED
     this.mesh = getGunTemplate(type).clone();
     this.muzzle = this.mesh.getObjectByName('muzzle');
     this.ejectPt = this.mesh.getObjectByName('eject');
@@ -872,14 +982,14 @@ class Gun {
     this.lastShot = -9; this.flashT = 0; this.kick = 0; this.emptyAt = 0; this.target = null; this.dispKey = ''; this.hover = false; this.shot = null;
     this.setLaser(); this.redraw(now());
   }
-  setLaser() { this.laser.material = this.goldNext ? laserGold : this.freezeLeft > 0 ? laserIce : laserMat; }
+  setLaser() { this.laser.material = this.emp ? laserGold : laserMat; }
   redraw(t) {                      // engraved plate on the barrel: brass, silver (silver round), haint blue (hex round), red (empty)
     const empty = this.ammo <= 0, blink = Math.floor(t * 5) % 2 === 0;
-    const mode = this.hover ? 'hover' : empty ? 'empty' : this.goldNext ? 'gold' : this.freezeLeft > 0 ? 'cryo' : 'n';
+    const mode = this.hover ? 'hover' : empty ? 'empty' : this.emp ? 'gold' : 'n';
     const key = mode + '|' + this.ammo + '|' + ((mode === 'hover' || mode === 'empty') && blink ? 1 : 0);
     if (key === this.dispKey) return; this.dispKey = key;
     const c = this.dctx; c.clearRect(0, 0, 160, 80);
-    const base = mode === 'gold' ? ['#eef2f5', '#98a4ac'] : mode === 'cryo' ? ['#c6ebe4', '#5c9a90']
+    const base = mode === 'gold' ? ['#fbe4a0', '#c08a2a'] : mode === 'cryo' ? ['#c6ebe4', '#5c9a90']
       : mode === 'empty' ? (blink ? ['#d8574c', '#7a1d18'] : ['#5a1d18', '#2a0c0a'])
       : mode === 'hover' ? (blink ? ['#f6d68a', '#a8781e'] : ['#5a4418', '#2a200a']) : ['#e6bb62', '#8a6420'];
     const g = c.createLinearGradient(0, 3, 0, 77); g.addColorStop(0, base[0]); g.addColorStop(1, base[1]);
@@ -893,7 +1003,7 @@ class Gun {
     else {
       c.font = fd(44); c.fillStyle = 'rgba(255,255,255,0.4)'; c.fillText(String(this.ammo), 81.5, 35.5);
       c.fillStyle = PAL.ink; c.fillText(String(this.ammo), 80, 34);
-      const label = mode === 'gold' ? 'SILVER ROUND' : mode === 'cryo' ? 'HAINT ROUND' : 'ROUNDS';
+      const label = mode === 'gold' ? 'EMPOWERED' : 'ROUNDS';
       fitFont(c, label, 700, 16, 140); c.fillStyle = PAL.ink; c.fillText(label, 80, 64);
     }
     this.dtex.needsUpdate = true;
@@ -916,7 +1026,8 @@ class Hand {
     this.pTrigger = false; this.pGrip = false; this.pFace = false; this.pStick = false;
     this.triggerDown = false; this.stickDown = false;
     this.qGrip = false; this.qRelease = false; this.qThrow = false;       // desktop key events
-    this.item = null; this.deskGrip = false; this.deskTrig = false; this.qTea = false;   // your kit: 'tea' or 'lighter' (desktop: R and F)
+    this.item = null; this.deskGrip = false; this.deskTrig = false; this.qTea = false; this.qToss = false;
+    this.aimFoe = null; this.aimSince = 0; this.cdStart = 0; this.cdEnd = 0; this.cdLen = 1;   // quick shots; the reload cooldown   // your kit: 'tea' or 'lighter' (desktop: R and F)
     this.hist = []; this.pos = new THREE.Vector3(); this.quat = new THREE.Quaternion(); this.dir = new THREE.Vector3(0, 0, -1);
     this.aimO = new THREE.Vector3(); this.aimD = new THREE.Vector3(0, 0, -1);
     this.hoverItem = null; this.prevHover = null; this.hoverPt = new THREE.Vector3();
@@ -1476,6 +1587,9 @@ class Monster {
       this.updateAnchors();
       return;
     }
+    if (this.stun > 0) {          // stunned: seeing stars, no moving, no attacking
+      this.stun -= dt; this.updateAnchors(); return;
+    }
     if (this.frozen > 0) {        // frozen solid: no moving, no attacking
       this.frozen -= dt;
       if (Math.random() < dt * 5) { const h = this.headPos; sparkFx.emit(h.x + rand(-0.15, 0.15), h.y - rand(0, 0.9), h.z + rand(-0.15, 0.15), 0, rand(0.1, 0.4), 0, 0.66, 0.86, 0.82, 0.025, 0.6, -0.2, 1); }
@@ -1900,8 +2014,8 @@ function volley(m, n) {
 }
 function collectDebt(m) {         // the deal from the juke joint comes due
   if (!game.deal) return;
-  const b = BOONS.find(x => x.id === game.deal); game.boons[game.deal] = 0; game.deal = null;
-  game.hp = Math.min(game.hp, stat.maxHP()); game.meter = Math.min(game.meter, stat.maxMeter());
+  const b = BLESS.find(x => x.id === game.deal); game.bless[game.deal] = game.dealWas || 0; game.deal = null;
+  deckClamp();
   announce('HE COLLECTS', b ? b.name + ' IS HIS NOW' : '', PAL.oxLight, 2.0); say('collects', { force: true });
 }
 function shuffleShadows(m) {      // he and his shadows swap roads; only the real one holds the guitar
@@ -1964,16 +2078,16 @@ const MAX_BULLETS = 160;
 const bulletMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1),
   new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }), MAX_BULLETS);
 bulletMesh.frustumCulled = false; bulletMesh.count = 0; bulletMesh.renderOrder = 22; scene.add(bulletMesh);
-const TRACER = new THREE.Color(0xffe2a8), ICE = new THREE.Color(0x9fe0d4);
+const TRACER = new THREE.Color(0xffe2a8), ICE = new THREE.Color(0x9fe0d4), EMPC = new THREE.Color(0xffb02a);
 for (let i = 0; i < MAX_BULLETS; i++) bulletMesh.setColorAt(i, TRACER);
 const bullets = [];
 for (let i = 0; i < MAX_BULLETS; i++) bullets.push({ active: false, pos: new THREE.Vector3(), vel: new THREE.Vector3(), dmg: 0, pierce: 0, life: 0, travel: 0, impulse: 0, freeze: false, shot: null, hitSet: new Set() });
-function spawnBullet(origin, dir, type, shot, freeze) {
-  const b = bullets.find(x => !x.active); if (!b) return;
+function spawnBullet(origin, dir, type, shot, o) {
+  const b = bullets.find(x => !x.active); if (!b) { if (shot) markMiss(shot); return; }
   const d = GUNS[type];
   b.active = true; b.pos.copy(origin); b.vel.copy(dir).multiplyScalar(d.speed);
-  b.dmg = d.dmg * stat.dmgMult(); b.pierce = d.pierce || 0; b.life = 0; b.travel = 0; b.impulse = d.impulse;
-  b.freeze = !!freeze; b.shot = shot; b.hitSet.clear();
+  b.dmg = d.dmg * ((o && o.mult) || stat.dmgMult()); b.pierce = (d.pierce || 0) + ((o && o.pierce) || 0); b.life = 0; b.travel = 0; b.impulse = d.impulse;
+  b.freeze = false; b.emp = !!(o && o.emp); b.maxTravel = stat.range(); b.shot = shot; b.hitSet.clear();
 }
 function updateBullets(dt) {
   let k = 0;
@@ -1983,17 +2097,18 @@ function updateBullets(dt) {
       V1.copy(b.pos); V2.copy(b.vel).multiplyScalar(dt).add(b.pos);
       if (game.mode === 'relax') {
         const th = segHitTargets(V1, V2, 0);
-        if (th) { V3.copy(V1).lerp(V2, th.s); hitTarget(th.tg, V3, false); b.active = false; continue; }
+        if (th) { V3.copy(V1).lerp(V2, th.s); hitTarget(th.tg, V3, false, b.emp); b.active = false; continue; }
         if (signHit(V1, V2)) { b.active = false; startFightFromRelax(); continue; }
       }
-      const hit = segHitMonster(V1, V2, 0, b.hitSet), wh = segHitWorld(V1, V2, b.hitSet);
+      const hit = segHitMonster(V1, V2, 0, b.hitSet), wh = segHitWorld(V1, V2, b.hitSet), air = game.state === 'wave' ? segHitAir(V1, V2) : null;
+      if (air && (!hit || air.s < hit.s) && (!wh || air.s < wh.s)) { V3.copy(V1).lerp(V2, air.s); shootAir(air, b, V3); b.active = false; continue; }   // your own gun, lighter or jar
       if (wh && (!hit || wh.s < hit.s)) {             // a prop, a haint or the scenery got in the way first
         V3.copy(V1).lerp(V2, wh.s); const pr = wh.prop; hitWorld(wh, V3, b.vel, 1);
-        if (b.pierce > 0 && pr) { b.pierce--; b.hitSet.add(pr); } else { b.active = false; continue; }
+        if (b.pierce > 0 && pr) { b.pierce--; b.hitSet.add(pr); } else { b.active = false; markMiss(b.shot); continue; }
       } else if (hit) {
         const m = hit.m, wasHead = hit.head;
-        V3.copy(V1).lerp(V2, hit.s);
-        damageMonster(m, b.dmg * (wasHead ? CFG.headMult : 1), V3, b.vel, { head: wasHead, impulse: b.impulse, shot: b.shot, freeze: b.freeze });
+        V3.copy(V1).lerp(V2, hit.s); if (b.shot) b.shot.landed = true;
+        damageMonster(m, b.dmg * (wasHead ? CFG.headMult : 1), V3, b.vel, { head: wasHead, impulse: b.impulse, shot: b.shot, emp: b.emp });
         if (b.pierce > 0) { b.pierce--; b.hitSet.add(m); }
         else { b.active = false; continue; }
       }
@@ -2001,19 +2116,19 @@ function updateBullets(dt) {
         const t = V1.y / Math.max(1e-6, V1.y - V2.y); V3.copy(V1).lerp(V2, t); V3.y = 0.01;
         for (let i = 0; i < 5; i++) sparkFx.emit(V3.x, V3.y, V3.z, rand(-1, 1), rand(0.5, 2), rand(-1, 1), 1, 0.75, 0.4, 0.015, 0.25, 6, 2);
         for (let i = 0; i < 3; i++) inkFx.emit(V3.x, V3.y, V3.z, rand(-0.6, 0.6), rand(0.3, 1.2), rand(-0.6, 0.6), 0.45, 0.42, 0.4, 0.03, 0.5, 3, 3);
-        b.active = false;
+        b.active = false; markMiss(b.shot);
 
         continue;
       }
       b.travel += V1.distanceTo(V2); b.pos.copy(V2); b.life += dt;
-      if (b.life > 1.2 || b.travel > 45) { b.active = false; continue; }
+      if (b.life > 1.2 || b.travel > b.maxTravel) { b.active = false; markMiss(b.shot); continue; }
     }
     const speed = b.vel.length() || 1, len = Math.min(b.travel, game.slow > 0 ? 0.9 : 0.55);
     if (len < 0.01) continue;
     V4.copy(b.vel).divideScalar(speed); Q1.setFromUnitVectors(ZAX, V4);
     V3.copy(V4).multiplyScalar(-len / 2).add(b.pos);
-    S3.set(b.freeze ? 0.018 : 0.012, b.freeze ? 0.018 : 0.012, len); M4.compose(V3, Q1, S3);
-    bulletMesh.setMatrixAt(k, M4); bulletMesh.setColorAt(k, b.freeze ? ICE : TRACER); k++;
+    S3.set(b.emp ? 0.02 : 0.012, b.emp ? 0.02 : 0.012, len); M4.compose(V3, Q1, S3);
+    bulletMesh.setMatrixAt(k, M4); bulletMesh.setColorAt(k, b.emp ? EMPC : TRACER); k++;
   }
   bulletMesh.count = k; bulletMesh.instanceMatrix.needsUpdate = true;
   if (bulletMesh.instanceColor) bulletMesh.instanceColor.needsUpdate = true;
@@ -2263,7 +2378,7 @@ function updateMeterRing(dt, t) {
     const u = meterRingMat.uniforms, maxM = stat.maxMeter(), usable = btUsable();
     u.uFill.value = clamp(game.meter / maxM, 0, 1);
     u.uTick.value = maxM > 100 ? 100 / maxM : -1;
-    u.uCool.value = game.btCool > 0 ? game.btCool / CFG.btCooldown : 0;
+    u.uCool.value = game.btCool > 0 ? game.btCool / stat.lighterCD() : 0;
     ringFlash = Math.max(0, ringFlash - dt * 3); u.uFlash.value = ringFlash;
     u.uGlow.value = 0;
     if (game.slow > 0) { u.uCol.value.setRGB(0.96, 0.91, 0.8); u.uA.value = 0.9; }
@@ -2371,7 +2486,7 @@ function drawHUD(t) {
   const ready = btUsable(), blink = ready ? Math.floor(t * 4) % 2 : 0, cool = game.btCool > 0 ? Math.ceil(game.btCool) : 0;
   const low = game.state === 'wave' && game.hp <= maxHP * 0.25 ? Math.floor(t * 3) % 2 + 1 : 0;
   const healN = game.healT > 0 ? Math.round(game.healAcc) : 0;
-  const sig = BOONS.map(b => lv(b.id)).join('');
+  const sig = deckSig();
   const teaF = clamp(game.tea / stat.teaCap(), 0, 1), teaN = game.teaT > 0 ? Math.round(game.teaAcc) : 0, nC = Math.round(maxM / KIT.cigar);
   const key = `${Math.round(teaF * 60)}|${teaN}|${Math.round(game.meter / 4)}|${Math.round(game.slow * 3)}|${Math.ceil(game.hp)}|${maxHP}|${game.wave}|${game.score}|${game.combo > 1 ? game.combo : 0}|${Math.floor(game.meter)}|${maxM}|${blink}|${game.slow > 0 ? 1 : 0}|${game.pending}|${sig}|${healN}|${low}|${cool}|${game.clock}|${game.nickels}|${game.deal}`;
   if (key === hudKey) return; hudKey = key;
@@ -2397,7 +2512,7 @@ function drawHUD(t) {
   c.textAlign = 'left'; c.font = ft(30); c.fillStyle = game.slow > 0 ? PAL.cream : CATS.meter.color; c.fillText(game.slow > 0 ? 'SMOKE TIME' : 'MOJO', mx, 48);
   const cgap = 16, cw = (mw - cgap * (nC - 1)) / nC;
   for (let i = 0; i < nC; i++) drawCigarIcon(c, mx + i * (cw + cgap), 72, cw, 38, clamp(game.meter / KIT.cigar - i, 0, 1), ready && i === 0 && blink, cool > 0);
-  if (game.slow > 0) { const bf = clamp(game.slow / CFG.slowDuration, 0, 1); c.fillStyle = '#ff8a2a'; c.fillRect(mx, 116, mw * bf, 4); }
+  if (game.slow > 0) { const bf = clamp(game.slow / (game.slowTotal || CFG.slowDuration), 0, 1); c.fillStyle = '#ff8a2a'; c.fillRect(mx, 116, mw * bf, 4); }
   // row 2
   c.textAlign = 'left'; c.font = fd(30); c.fillStyle = 'rgba(244,234,210,0.88)'; c.fillText('WAVE ' + Math.max(1, game.wave), 44, 164);
   if (game.combo > 1) { c.textAlign = 'center'; c.font = fd(36); pressText(c, 'COMBO x' + game.combo, 512, 160, PAL.oxLight, 'rgba(20,15,11,0.9)', 3); }
@@ -2410,9 +2525,9 @@ function drawHUD(t) {
   c.beginPath(); c.moveTo(44, 196); c.lineTo(980, 196); c.stroke(); c.setLineDash([]);
   const tags = boonTags();
   if (tags.length) drawTags(c, tags, 44, 240, game.pending ? 530 : 936, 28);
-  else { c.textAlign = 'left'; c.font = ft(26); c.fillStyle = 'rgba(244,234,210,0.4)'; c.fillText('NO BOONS YET', 44, 240); }
+  else { c.textAlign = 'left'; c.font = ft(26); c.fillStyle = 'rgba(244,234,210,0.4)'; c.fillText('NO CARDS YET', 44, 240); }
   if (game.pending) {
-    const pc = CATS[game.pending], txt = game.pending === 'relic' ? 'A RELIC IF HE FALLS' : `${pc.name} BOON ON CLEAR`;
+    const pc = CATS[game.pending], txt = game.pending === 'relic' ? 'A RELIC IF HE FALLS' : `${pc.name} CARD ON CLEAR`;
     c.textAlign = 'right'; c.font = ft(28); c.fillStyle = pc.color; c.fillText(txt, 980, 240);
     drawIcon(c, game.pending, 980 - c.measureText(txt).width - 30, 240, 40, pc.color);
   }
@@ -2447,7 +2562,7 @@ function drawResults(ready) {      // LAST CALL: your tab for the night
   c.font = ft(30); c.fillStyle = PAL.sepia; c.fillText(won ? '~  YOU SAW MIDNIGHT THROUGH  ~' : '~  THE TAB  ~', W / 2, 186);
   const rt = Math.max(0, Math.round(game.runTime || 0)), runTime = `${Math.floor(rt / 60)}:${String(rt % 60).padStart(2, '0')}`;
   const rows = [['REACHED', won ? 'MIDNIGHT' : `WAVE ${game.wave} · ${clockText(game.clock)}`], ['SCORE', game.score.toLocaleString()], ['KILLS', String(game.kills)],
-    ['HEADSHOTS', String(game.headshots)], ['GUN FU THROWS', String(game.throwKills)], ['PERFECT CATCHES', String(game.perfects)], ['BEST COMBO', 'x' + game.bestCombo],
+    ['HEADSHOTS', String(game.headshots)], ['SKILL SHOTS', String(game.skills || 0)], ['PERFECT CATCHES', String(game.perfects)], ['BEST COMBO', 'x' + game.bestCombo],
     ['NICKELS LEFT', game.nickels + '¢'], ['TIME ON THE ROAD', runTime]];
   c.font = ft(32);
   rows.forEach(([label, val], i) => {
@@ -2458,7 +2573,7 @@ function drawResults(ready) {      // LAST CALL: your tab for the night
     c.fillStyle = 'rgba(27,20,16,0.45)'; for (let x = 150 + lw + 16; x < W - 150 - vw - 16; x += 14) c.fillRect(x, y + 10, 4, 4);   // dot leaders
   });
   if (game.newBest) stamp(c, 'NEW BEST', W - 170, 192, 34, PAL.ox, -0.2);     // up in the corner, clear of the numbers
-  c.textAlign = 'center'; c.font = fd(30); c.fillStyle = PAL.sepia; c.fillText('BOONS', W / 2, 668);
+  c.textAlign = 'center'; c.font = fd(30); c.fillStyle = PAL.sepia; c.fillText('CARDS', W / 2, 668);
   const tags = boonTags();
   if (tags.length) { const sz = tags.length > 8 ? 24 : 28; drawTagsCentered(c, tags, W / 2, 708, 820, sz, sz * 1.45, true); }
   else { c.font = ft(26); c.fillStyle = 'rgba(27,20,16,0.5)'; c.fillText('NONE', W / 2, 708); }
@@ -2522,8 +2637,8 @@ function drawEmblem(c, cat) {     // a painted tin sign wired to the gate
   c.restore();
   drawIcon(c, cat, 256, 196, 170, C.ink);
   c.textAlign = 'center'; c.textBaseline = 'middle';
-  c.font = fd(96); pressText(c, C.name, 256, 384, C.ink, 'rgba(27,20,16,0.55)', 4);
-  fitFont(c, 'A BOON ON THE NEXT FLOOR', 700, 30, 380); c.fillStyle = PAL.ink; c.fillText('A BOON ON THE NEXT FLOOR', 256, 446);
+  fitFont(c, C.name, 900, 96, 420); pressText(c, C.name, 256, 384, C.ink, 'rgba(27,20,16,0.55)', 4);
+  fitFont(c, 'A CARD ON THE NEXT FLOOR', 700, 30, 380); c.fillStyle = PAL.ink; c.fillText('A CARD ON THE NEXT FLOOR', 256, 446);
 }
 const SPECIAL = {                 // gates that lead somewhere other than a boon
   rawhead: { name: 'RAW HEAD', sub: 'A RELIC IF YOU LIVE', color: '#e0d3b0', ink: '#6e1d14', hex: 0xd4c9ab },
@@ -2685,6 +2800,7 @@ function hideCage() {
   restoreOutside();
 }
 function drawCard(it) {            // boon handbill, Hatch Show Print style
+  if (it.card) { drawDeckCard(it); return; }
   const st = it.picked ? 2 : it.hover ? 1 : 0;
   if (it.drawn === st) return; it.drawn = st;
   const c = it.cp.ctx, W = 512, H = 704, b = it.boon, C = CATS[b.cat];
@@ -2712,7 +2828,101 @@ function drawCard(it) {            // boon handbill, Hatch Show Print style
   if (st === 2) stamp(c, 'TAKEN', W / 2, 300, 92, PAL.ox, -0.2);
   it.cp.tex.needsUpdate = true;
 }
+// ---- the deck: what's on offer behind a gate, dealing three, taking one
+function abCount(cat) { return ABIL.filter(a => a.cat === cat && ab(a.id)).length; }
+function deckPools(cat) {
+  const n = (game.deCount && game.deCount[cat]) || 0, have = abCount(cat);
+  return {
+    de: BLESS.filter(b => b.cat === cat && bl(b.id) < DECK.maxStack && !cu(b.id + '_c')),
+    abs: have < n ? ABIL.filter(a => a.cat === cat && !ab(a.id)) : [],                  // one ability per double edge card of this kind
+    tes: n >= 1 && have >= 1 ? TECH.filter(t => t.cat === cat && !te(t.id)) : [],       // once you've one of each
+  };
+}
+function deckOpen(cat) { const P = deckPools(cat); return P.de.length + P.abs.length + P.tes.length > 0; }
+function pickCurse(b) {             // any curse not taken yet, but not this card's own mirror, nor one whose blessing you hold
+  const pool = CURSE.filter(c => !cu(c.id) && c.id !== b.id + '_c' && !bl(c.id.slice(0, -2)));
+  return pool.length ? pool[(Math.random() * pool.length) | 0] : null;
+}
+function dealCards(cat) {
+  const P = deckPools(cat), out = [], one = a => a[(Math.random() * a.length) | 0];
+  if (P.abs.length && Math.random() < 0.75) out.push({ type: 'ab', cat, x: one(P.abs) });
+  if (P.tes.length && Math.random() < 0.6) out.push({ type: 'te', cat, x: one(P.tes) });
+  for (const b of shuffle(P.de.slice())) { if (out.length >= 3) break; out.push({ type: 'de', cat, x: b, curse: pickCurse(b) }); }
+  for (const a of shuffle(P.abs.slice())) { if (out.length >= 3) break; if (!out.some(c => c.x === a)) out.push({ type: 'ab', cat, x: a }); }
+  for (const t of shuffle(P.tes.slice())) { if (out.length >= 3) break; if (!out.some(c => c.x === t)) out.push({ type: 'te', cat, x: t }); }
+  return shuffle(out);
+}
+function takeCard(card) {
+  const x = card.x, C = CATS[card.cat];
+  if (card.type === 'de') {
+    const L = bl(x.id) + 1; game.bless[x.id] = L; game.deCount[card.cat] = (game.deCount[card.cat] || 0) + 1;
+    if (card.curse) game.curse[card.curse.id] = 1;
+    announce(x.name + (L > 1 ? ' ' + ROMAN[L] : ''), card.curse ? `AND THE CURSE: ${card.curse.name}` : x.lines[1], C.color, 1.8);
+  } else if (card.type === 'ab') { game.abil[x.id] = 1; announce(x.name, x.lines[1], C.color, 1.8); }
+  else { game.tech[x.id] = 1; announce(x.name, x.lines[1], C.color, 1.8); }
+  deckClamp(); sfx.boon(); say('good-choice', { delay: 0.25 });
+}
+function deckClamp() {              // a smaller jar or fewer cigars take hold straight away
+  game.hp = Math.min(game.hp, stat.maxHP()); game.tea = Math.min(game.tea, stat.teaCap()); game.meter = Math.min(game.meter, stat.maxMeter());
+}
+function deckSig() { return JSON.stringify([game.bless, game.curse, game.abil, game.tech, game.boons]); }
+function showDeck(cat, after) {
+  const cards = dealCards(cat);
+  if (!cards.length) { (after || afterReward)(); return; }
+  const o = head.pos.clone(), f = head.fwdFlat.clone(), r = head.rightFlat.clone();
+  const items = cards.map((card, i) => {
+    const cp = canvasPlane(0.4, 0.55, 512, 704, 30, true);
+    cp.mesh.position.copy(o).addScaledVector(f, CFG.cardDist).addScaledVector(r, (i - (cards.length - 1) / 2) * 0.47);
+    cp.mesh.position.y = o.y - 0.06; cp.mesh.lookAt(o); cp.mesh.scale.setScalar(0.001); scene.add(cp.mesh);
+    const it = { kind: 'card', card, cp, home: cp.mesh.position.clone(), delay: 0.1 + i * 0.12, hover: false, picked: false, drawn: -1 };
+    cp.mesh.userData.item = it; selectables.push(cp.mesh); drawDeckCard(it);
+    return it;
+  });
+  const C = CATS[cat];
+  showTitle(`CHOOSE A ${C.name} CARD`, 'SHOOT A HANDBILL', C.color, PV.copy(o).addScaledVector(f, CFG.cardDist + 0.05).setY(o.y + 0.38));
+  game.choice = { kind: 'boon', cat, items, o, t: 0, armAt: 0.8, picked: null, pickT: 0, after };
+  setState('boon'); sfx.cardsIn();
+}
+function drawDeckCard(it) {          // a handbill: the blessing up top, the curse in red underneath; abilities and techniques get the whole bill
+  const st = it.picked ? 2 : it.hover ? 1 : 0;
+  if (it.drawn === st) return; it.drawn = st;
+  const c = it.cp.ctx, W = 512, H = 704, card = it.card, x = card.x, C = CATS[card.cat], de = card.type === 'de';
+  if (it.L == null) it.L = de ? bl(x.id) + 1 : 0;
+  c.clearRect(0, 0, W, H);
+  paperRect(c, 10, 10, W - 20, H - 20, x.id.length * 31 + 7, st ? 0.4 : 0.55);
+  rules(c, 10, 10, W - 20, H - 20, st === 1 ? PAL.ox : PAL.ink, 16, st === 1 ? 7 : 4);
+  c.fillStyle = C.ink; c.fillRect(46, 46, W - 92, 58);
+  c.textAlign = 'center'; c.textBaseline = 'middle';
+  const hd = `*  ${C.name} · ${de ? 'DOUBLE EDGE' : card.type === 'ab' ? 'ABILITY' : 'TECHNIQUE'}  *`;
+  fitFont(c, hd, 900, 30, W - 110); c.fillStyle = PAL.cream; c.fillText(hd, W / 2, 77);
+  const iy = de ? 170 : 205, rr = de ? 0.8 : 1;
+  c.save(); c.translate(W / 2, iy); c.strokeStyle = 'rgba(27,20,16,0.16)'; c.lineWidth = 6;
+  for (let i = 0; i < 28; i++) { const a = (i / 28) * Math.PI * 2; c.beginPath(); c.moveTo(Math.cos(a) * 72 * rr, Math.sin(a) * 72 * rr); c.lineTo(Math.cos(a) * 118 * rr, Math.sin(a) * 118 * rr); c.stroke(); }
+  c.restore();
+  drawIcon(c, card.cat, W / 2, iy, de ? 92 : 118, C.ink);
+  fitFont(c, x.name, 900, 52, W - 96); pressText(c, x.name, W / 2, de ? 272 : 334, PAL.ink, C.ink, 3);
+  if (de) {
+    c.font = ft(24); c.fillStyle = it.L === 1 ? PAL.ox : PAL.sepia;
+    c.fillText(it.L === 1 ? '~ BLESSING ~' : `~ BLESSING ${ROMAN[it.L - 1]} > ${ROMAN[it.L]} ~`, W / 2, 316);
+    x.lines.forEach((ln, i) => { fitFont(c, ln, i ? 900 : 700, i ? 34 : 27, W - 96); c.fillStyle = i ? C.ink : PAL.ink; c.fillText(ln, W / 2, 356 + i * 44); });
+    const cy = 438, K = card.curse;
+    if (K) {
+      const KC = CATS[K.cat], mb = BLESS.find(b => b.id === K.id.slice(0, -2));
+      c.fillStyle = PAL.ox; c.fillRect(46, cy, W - 92, 42);
+      const kh = `CURSE · ${KC.name}`; fitFont(c, kh, 900, 26, W - 120); c.fillStyle = PAL.cream; c.fillText(kh, W / 2, cy + 22);
+      fitFont(c, K.name, 900, 42, W - 96); pressText(c, K.name, W / 2, cy + 84, PAL.ox, 'rgba(27,20,16,0.5)', 2);
+      fitFont(c, K.line, 700, 26, W - 96); c.fillStyle = PAL.ink; c.fillText(K.line, W / 2, cy + 132);
+      if (mb) { const nm = `AND NO MORE ${mb.name}`; fitFont(c, nm, 400, 21, W - 96); c.fillStyle = 'rgba(27,20,16,0.6)'; c.fillText(nm, W / 2, cy + 168); }
+    } else { c.font = ft(28); c.fillStyle = PAL.sage; c.fillText('NO CURSE ON THIS ONE', W / 2, cy + 70); }
+  } else x.lines.forEach((ln, i) => { fitFont(c, ln, i ? 900 : 700, i ? 36 : 30, W - 96); c.fillStyle = i ? C.ink : PAL.ink; c.fillText(ln, W / 2, 440 + i * 64); });
+  c.font = ft(24); c.fillStyle = st === 1 ? PAL.ox : 'rgba(27,20,16,0.6)';
+  c.fillText(st === 1 ? 'PULL THE TRIGGER' : 'SHOOT TO CHOOSE', W / 2, 662);
+  if (st === 1) stamp(c, 'THIS ONE?', W - 128, 150, 32, PAL.ox, 0.22);
+  if (st === 2) stamp(c, 'TAKEN', W / 2, 300, 92, PAL.ox, -0.2);
+  it.cp.tex.needsUpdate = true;
+}
 function showBoons(cat, after) {
+  if (cat !== 'relic') { showDeck(cat, after); return; }
   const pool = shuffle(BOONS.filter(b => b.cat === cat && lv(b.id) < b.max)).slice(0, 3);
   if (!pool.length) { (after || afterReward)(); return; }
   const o = head.pos.clone(), f = head.fwdFlat.clone(), r = head.rightFlat.clone();
@@ -2733,7 +2943,7 @@ function cageGates() {              // what the open sides of the cage lead to t
   const n = game.wave, out = [];
   if (n === 4) out.push({ special: 'rawhead' });                    // Raw Head: take him on for a relic, or walk on by
   if (n === 6) out.push({ special: 'juke' });                       // halfway: the juke joint
-  for (const k of shuffle(GATE_CATS.filter(k => BOONS.some(b => b.cat === k && lv(b.id) < b.max)))) if (out.length < 2) out.push({ cat: k });
+  for (const k of shuffle(GATE_CATS.filter(deckOpen))) if (out.length < 2) out.push({ cat: k });
   return out;
 }
 function nextFloor(n) {             // what's painted at the bottom of the shaft
@@ -2770,7 +2980,7 @@ function showCage() {               // the cage drops round you; the sides on yo
   game.choice = { kind: 'cage', items, t: 0, armAt: 1.25, picked: null, pickT: 0, landed: false, riding: false, arrived: false };
   setState('cage');
   sfx.cageDrop(V1.set(feet.x, 2.2, feet.z));
-  const n = game.wave, sub = n === 4 ? 'RAW HEAD WAITS BEHIND ONE · OR WALK ON BY' : n === 6 ? 'THE JUKE JOINT, OR A BOON' : n + 1 === LAST_WAVE ? 'MIDNIGHT IS BELOW · TAKE A BOON FOR THE ROAD'
+  const n = game.wave, sub = n === 4 ? 'RAW HEAD WAITS BEHIND ONE · OR WALK ON BY' : n === 6 ? 'THE JUKE JOINT, OR A CARD' : n + 1 === LAST_WAVE ? 'MIDNIGHT IS BELOW · TAKE A CARD FOR THE ROAD'
     : AREA1[n + 1] && AREA1[n + 1].boss === 'queen' ? 'THE QUEEN IS BELOW · NO WAY ROUND HER' : gates.length > 1 ? 'LEFT OR RIGHT · TURN AND SHOOT ONE' : sides[0] === LR.left ? 'ON YOUR LEFT · SHOOT IT' : 'ON YOUR RIGHT · SHOOT IT';
   announce('PICK A GATE', sub, PAL.cream, 2.6);
   say('pick-a-gate', { chance: VO.run.cage++ < 2 ? 1 : 0.5, delay: 0.5, wait: 3 });
@@ -2812,7 +3022,7 @@ function updateCage(ch, dt, t) {
 }
 function applyBoon(b) {
   const L = lv(b.id) + 1; game.boons[b.id] = L;
-  if (b.id === 'vitality') pourTea(25);
+  if (b.id === 'tusk') game.abil.a_throw = 1;      // the tusk lets you throw guns, straight through
   announce(b.name + (L > 1 ? ' ' + ROMAN[L] : ''), b.lines(L)[1], CATS[b.cat].color, 1.3);
   sfx.boon(); say('good-choice', { delay: 0.25 });
 }
@@ -2822,7 +3032,7 @@ function pickChoice(it) {
   ch.picked = it; ch.pickT = 0; it.picked = true;
   selectables.length = 0; for (const h of handList) { h.hoverItem = null; haptic(h, 0.6, 80); }
   title.mesh.visible = false;
-  if (ch.kind === 'boon') applyBoon(it.boon);
+  if (ch.kind === 'boon') { if (it.card) takeCard(it.card); else applyBoon(it.boon); }
   else {
     const n = game.wave + 1, S = it.special && SPECIAL[it.special], C = S || CATS[it.cat];
     let [sign, signSub] = nextFloor(n), ann = [C.name + ' GATE', `CLEAR WAVE ${n} TO CLAIM IT`];
@@ -2938,7 +3148,7 @@ function enterJuke() {
   const g = juke.group; g.position.set(feet.x, 0, feet.z); g.rotation.y = Math.atan2(-game.front.x, -game.front.z); g.visible = true;
   juke.floorMat.opacity = 0; juke.bulbs.material.opacity = 0;
   game.plates = 0;
-  const offer = shuffle(BOONS.filter(b => GATE_CATS.includes(b.cat) && lv(b.id) < b.max));
+  const offer = shuffle(BLESS.filter(b => bl(b.id) < DECK.maxStack && !cu(b.id + '_c')));
   game.dealOffer = game.deal ? null : offer.length ? offer[0].id : null;
   const ch = game.choice = { kind: 'juke', items: [], t: 0, armAt: 0.9, shownAt: 0, picked: null, pickT: 0, left: JUKE.time, warned: false, leaving: false, leaveT: 0,
     mode: null, o: head.pos.clone(), f: head.fwdFlat.clone(), r: head.rightFlat.clone() };
@@ -2976,9 +3186,9 @@ function jukeCardInfo(id) {          // what each card says right now
   if (id === 'jukebox') return { head: 'JUKEBOX', icon: 'jukebox', title: 'PLAY A SONG', price: PRICES.song + '¢',
     lines: game.song ? ['NOW PLAYING', SONGS[game.song].name] : ['CHANGES HOW THE REST', 'OF THE NIGHT GOES'], note: N < PRICES.song ? `NEED ${PRICES.song}¢` : 'SHOOT TO PICK ONE', ok: N >= PRICES.song };
   if (id === 'deal') {
-    if (game.deal) { const b = BOONS.find(x => x.id === game.deal); return { head: 'THE MAN IN THE CORNER', icon: 'deal', title: b.name, price: 'LEVEL ' + ROMAN[b.max], lines: ['HE TIPS HIS HAT', 'SEE YOU AT MIDNIGHT'], note: "DEAL'S DONE", ok: false, stamp: 'SHOOK ON IT' }; }
-    const b = BOONS.find(x => x.id === game.dealOffer), ln = b.lines(b.max);
-    return { head: 'THE MAN IN THE CORNER', icon: 'deal', title: b.name, price: 'FREE · LEVEL ' + ROMAN[b.max], lines: [ln[0], ln[1]], note: 'HE TAKES IT ALL BACK AT MIDNIGHT', ok: true, warn: true };
+    if (game.deal) { const b = BLESS.find(x => x.id === game.deal); return { head: 'THE MAN IN THE CORNER', icon: 'deal', title: b.name, price: 'BLESSING III', lines: ['HE TIPS HIS HAT', 'SEE YOU AT MIDNIGHT'], note: "DEAL'S DONE", ok: false }; }
+    const b = BLESS.find(x => x.id === game.dealOffer);
+    return { head: 'THE MAN IN THE CORNER', icon: 'deal', title: b.name, price: 'FREE · III · NO CURSE', lines: [b.lines[0], b.lines[1] + ' X3'], note: 'HE TAKES IT ALL BACK AT MIDNIGHT', ok: true, warn: true };
   }
   if (id === 'leave') return { head: 'THE DOOR', icon: 'leave', title: 'BACK ON THE ROAD', price: '', lines: [`WAVE ${game.wave + 1} IS WAITING`, `LAST ORDERS IN ${Math.max(0, Math.ceil(ch ? ch.left : 0))}`], note: 'SHOOT TO LEAVE', ok: true };
   if (id === 'back') return { head: 'JUKEBOX', icon: 'leave', title: 'NEVER MIND', price: '', lines: ['KEEP YOUR NICKELS', ''], note: 'SHOOT TO GO BACK', ok: true };
@@ -3024,10 +3234,9 @@ function jukePick(ch, it) {
     announce(SONGS[k].name, SONGS[k].lines[0], PAL.whiskey, 1.6);
     jukeShow(ch, 'signs');
   } else if (id === 'deal') {
-    const b = BOONS.find(x => x.id === game.dealOffer), was = lv(b.id);
-    game.boons[b.id] = b.max; game.deal = b.id; game.dealOffer = null;
-    if (b.id === 'vitality') pourTea(25 * (b.max - was));
-    sfx.gold(at); announce(b.name + ' ' + ROMAN[b.max], 'HE COLLECTS AT MIDNIGHT', PAL.oxLight, 1.8); say('deal', { delay: 0.9 });
+    const b = BLESS.find(x => x.id === game.dealOffer);
+    game.dealWas = bl(b.id); game.bless[b.id] = DECK.maxStack; game.deal = b.id; game.dealOffer = null;
+    sfx.gold(at); announce(b.name + ' ' + ROMAN[DECK.maxStack], 'HE COLLECTS AT MIDNIGHT', PAL.oxLight, 1.8); say('deal', { delay: 0.9 });
   } else if (id === 'leave') { leaveJuke(false); return; }
   jukeTitle(ch);
 }
@@ -3061,14 +3270,14 @@ function hideJuke() { if (juke.group) juke.group.visible = false; cageLight.inte
 const RELAX_TOSS = { start: 1.2, max: 1.4 };       // seconds the reload takes to fly to you (fight speed is CFG.tossTime)
 const relax = { step: 0, nice: 0, catches: 0, perfects: 0, misses: 0, streak: 0, best: 0, hits: 0, gunfu: 0, throws: 0, releases: 0,
   stepHits: 0, stepReleases: 0, stepStreak: 0, stepThrows: 0, stepGunfu: 0, toss: RELAX_TOSS.start, last: '-', lastCol: 'rgba(244,234,210,0.5)' };
-const tossTime = () => game.mode === 'relax' ? relax.toss : CFG.tossTime;
+const tossTime = () => game.mode === 'relax' ? relax.toss : CFG.tossTime * stat.tossMult();
 const tossPct = () => Math.round(CFG.tossTime / relax.toss * 100);
 const STEPS = [
   { title: 'CATCH YOUR GUNS', lines: ['A pistol is flying at each hand.', 'Squeeze the grip as the big ring closes onto the small one.'] },
   { title: 'SHOOT THE TARGETS', lines: ['Pull the trigger to fire.', 'Keep squeezing the grip or you drop the gun.'] },
   { title: 'LET GO TO RELOAD', lines: ['Relax your grip and the gun drops.', 'You can do it any time: a full gun comes straight back.'] },
   { title: 'CATCH THE RELOAD', lines: ['Squeeze as the rings meet. Listen: tick, tick, CATCH.', 'The squeeze goes on the CATCH beat.'] },
-  { title: 'THROW IT', lines: ['Swing your hand at a target and let go mid-swing.', 'A thrown gun that hits is a GUN FU.'] },
+  { title: 'THE FIRST ROUND', lines: ['The first round in every gun is EMPOWERED: its sight glows gold.', 'Hit 3 targets with a first round (let go to get a fresh gun).'] },
   { title: 'FREE PRACTICE', lines: ['The toss speeds up as you catch, up to fight speed.', 'Turn right and shoot the FIGHT sign when you are ready.'] },
 ];
 function stepProgress() {
@@ -3078,7 +3287,7 @@ function stepProgress() {
     case 1: return `TARGETS ${Math.min(relax.stepHits, 6)} / 6  ·  OR EMPTY A GUN`;
     case 2: return '';
     case 3: return `${relax.stepStreak} / 4 CATCHES IN A ROW`;
-    case 4: return `THROWS ${relax.stepThrows}  ·  GUN FU ${relax.stepGunfu}`;
+    case 4: return `EMPOWERED HITS ${Math.min(3, relax.stepEmp || 0)} / 3`;
     default: return `TOSS SPEED ${tossPct()}%  ·  STREAK ${relax.streak}`;
   }
 }
@@ -3160,8 +3369,9 @@ function segHitTargets(a, b, extra) {
   if (!best) return null;
   TH.tg = best; TH.s = bestS; return TH;
 }
-function hitTarget(tg, p, thrown) {
+function hitTarget(tg, p, thrown, emp) {
   tg.dead = true; tg.respawn = 0.9; tg.grp.visible = false;
+  if (emp) { relax.stepEmp = (relax.stepEmp || 0) + 1; popup('EMPOWERED', PV.copy(p).setY(p.y + 0.35), PAL.whiskey, 0.8); }
   for (let i = 0; i < 26; i++) { const red = Math.random() < 0.5; featherFx.emit(p.x, p.y, p.z, rand(-2, 2), rand(-0.5, 2.5), rand(-2, 2), red ? 0.88 : 0.96, red ? 0.15 : 0.95, red ? 0.2 : 0.92, rand(0.02, 0.04), rand(0.4, 0.8), 9.8, 1.2); }
   for (let i = 0; i < 10; i++) sparkFx.emit(p.x, p.y, p.z, rand(-1.5, 1.5), rand(0, 2), rand(-1.5, 1.5), 1, 0.85, 0.4, 0.025, rand(0.2, 0.5), 3, 2);
   relax.hits++; relax.stepHits++;
@@ -3268,13 +3478,13 @@ function updateRelax(dt) {
     relax.nice -= dt;
     if (relax.nice <= 0) {
       relax.step = Math.min(STEPS.length - 1, relax.step + 1);
-      Object.assign(relax, { stepHits: 0, stepReleases: 0, stepStreak: 0, stepThrows: 0, stepGunfu: 0 });
+      Object.assign(relax, { stepHits: 0, stepReleases: 0, stepStreak: 0, stepThrows: 0, stepGunfu: 0, stepEmp: 0 });
       if (relax.step === STEPS.length - 1) showSign();
     }
   } else if (relax.step < STEPS.length - 1) {
     const held = handList.filter(h => h.gun).length, need = Math.max(1, handList.filter(h => h.obj).length);
     const anyEmpty = handList.some(h => h.gun && h.gun.ammo <= 0);
-    const done = [held >= need, relax.stepHits >= 6 || anyEmpty, relax.stepReleases >= 1, relax.stepStreak >= 4, relax.stepGunfu >= 1 || relax.stepThrows >= 4][relax.step];
+    const done = [held >= need, relax.stepHits >= 6 || anyEmpty, relax.stepReleases >= 1, relax.stepStreak >= 4, (relax.stepEmp || 0) >= 3][relax.step];
     if (done) { relax.nice = 1.3; sfx.boon(); for (const h of handList) haptic(h, 0.4, 60); say('nice', { chance: 1, pri: 3, wait: 3 }); }   // a step learned: right after any catch call
   }
   if (hands.left.stickDown || hands.right.stickDown) {     // thumbstick click: re-centre to where you're facing
@@ -3992,6 +4202,7 @@ const VLINES = {   // pri: who talks over whom · cool: seconds before that line
   'slow-blues':     { pri: 3, cool: 8 },
   'light-up':       { pri: 3, cool: 15 },       // a cigar's ready
   'drink-up':       { pri: 3, cool: 20 },       // low on soul, tea in the jar
+  'skill-shot':     { pri: 3, cool: 8 },        // a skill shot
   'empty':          { pri: 4, cool: 20 },
   'behind-you':     { pri: 4, cool: 7 },
   'careful':        { pri: 3, cool: 15 },
@@ -4232,10 +4443,10 @@ function damageMonster(m, dmg, point, dir, o) {
   if (m.dead) return;
   const def = m.def;
   if (!o.gold) {                                          // doors, shells
-    if (m.shield && !o.head) { if (o.thrown) dropShield(m); else { blocked(point); return; } }
+    if (m.shield && !o.head && !o.burn && !o.afterburn && !o.blast && !o.rico) { if (o.thrown) dropShield(m); else { blocked(point); return; } }   // fire, blasts and ricochets get round a door
     if (def.ai === 'queen' && m.state !== 'exposed') { blocked(point); dmg *= 0.2; }      // her shell: most of it glances off
   }
-  if (def.armor && !o.head && !o.thrown) dmg *= def.armor;          // iron hogs: aim for the snout
+  if (def.armor && !m.armorBroken && !o.head && !o.thrown) dmg *= def.armor;          // iron hogs: aim for the snout (or break it with a thrown gun)
   if (def.ai === 'queen' && m.state === 'exposed') dmg *= 2;         // her belly
   if (def.wear && m.t > def.wear) dmg *= 1 + (m.t - def.wear) / 45;   // a boss wears down if the fight drags on
   if (m.state === 'collapse' && o.head) dmg *= 1.6;                  // Raw Head's loose skull
@@ -4244,6 +4455,10 @@ function damageMonster(m, dmg, point, dir, o) {
   DP.copy(point); DD.set(dir.x, 0, dir.z); if (DD.lengthSq() > 1e-6) DD.normalize();
   const dealt = Math.min(dmg, m.hp);
   m.hp -= dmg; m.flash = 0.07;
+  if (o.shot && o.shot.live && m.firstHitT == null) { m.firstHitT = now(); m.firstQuick = !!o.shot.quick; }    // for skill shots
+  if (o.thrown && !o.item && ab('a_throw')) { m.armorBroken = true; if (m.hp > 0) stunMonster(m, TRICK.stun); }  // THROW GUN: breaks armour, stuns
+  if (te('t_afterburn') && dealt > 0 && m.hp > 0 && !o.afterburn && !o.burn) queueAfterburn(m, dealt);
+  if (te('t_freeze') && o.shot && m.hp > 0 && Math.random() < 0.1) o.freeze = true;                    // CHANCE TO FREEZE
   rewardHit(o, dealt);
   if (o.head && o.shot && game.song === 'lowdown' && game.state === 'wave') pourTea(3, true);
   if (def.ai === 'stalker') m.seen = 1.5;
@@ -4318,12 +4533,8 @@ function coalBurst(m) {            // a coal hound goes up like a stove
 function rewardHit(o, dealt) {     // LEECH / MOMENTUM once per shot that connects, HEADHUNTER / FOCUS once per headshot
   if (game.state !== 'wave' || !(dealt > 0) || !o.shot) return;
   const s = o.shot;
-  if (!s.hit) { s.hit = true; pourTea(stat.leech(), true); if (game.slow <= 0) addMeter(stat.hitMeter()); }
-  if (o.head && !s.head) {
-    s.head = true;
-    const hh = stat.headHeal(); if (hh > 0) pourTea(hh);
-    if (game.slow <= 0) addMeter(stat.headMeter());
-  }
+  if (!s.hit) { s.hit = true; if (bl('t_leech')) pourTea(0.5 * bl('t_leech'), true); if (s.emp && bl('t_first')) pourTea(3 * bl('t_first'), true); }
+  if (o.head && !s.head) { s.head = true; if (bl('t_head')) pourTea(3 * bl('t_head')); if (cu('t_head_c')) spillTea(3); }
 }
 function freezeMonster(m) {
   if (m.dead || m.def.boss || m.def.ghost || m.def.ai === 'note') return;   // bosses shrug the hex off
@@ -4350,6 +4561,7 @@ function killMonster(m, dirFlat, o, at) {
   const shatter = m.frozen > 0, t = game.time;
   game.combo = t - game.lastKillT < 2.5 ? game.combo + 1 : 1; game.lastKillT = t; game.bestCombo = Math.max(game.bestCombo, game.combo);
   game.kills++; if (o.head) game.headshots++; if (o.thrown) game.throwKills++;
+  if (game.state === 'wave' && isSkillShot(m, o)) skillShot(m);
   if (game.state === 'wave' && !m.def.boss && m.def.ai !== 'shadow') pourTea(Math.min(8, m.def.score * KIT.teaPerScore), true);   // every kill pours a little tea
   const pts = Math.round(m.def.score * (o.head ? 1.5 : 1) * (o.thrown ? 2 : 1) * (1 + Math.min(20, game.combo - 1) * 0.1));
   game.score += pts;
@@ -4414,13 +4626,14 @@ function hurtPlayer(m) {
   if (game.hp <= 0 && lv('charm') && !game.charmUsed) { game.hp = 1; game.charmUsed = true; game.invuln = 1.5; announce('BONE CHARM', 'IT HELD. ONCE A WAVE.', CATS.relic.color, 1.4); }
   if (game.hp <= 0) { gameOver(); return; }
   if (game.hp <= stat.maxHP() * 0.5 && game.tea >= 10) teaHint(); else say(game.hp <= stat.maxHP() * 0.3 ? 'careful' : 'shake-it-off');
-  if (game.slow <= 0) addMeter(stat.hurtMeter());
+  if (bl('l_hit')) addMeter(25 * bl('l_hit'));                       // HARD LUCK
+  if (cu('l_hit_c')) game.meter = Math.max(0, game.meter - 25);   // BAD LUCK
 }
 function endBulletTime(keepMeter) {      // keepMeter: the wave's done, so what's left of the cigar goes back in your pocket as mojo
-  if (keepMeter && game.slow > 0) game.meter = Math.min(stat.maxMeter(), game.meter + KIT.cigar * game.slow / CFG.slowDuration);
+  if (keepMeter && game.slow > 0) game.meter = Math.min(stat.maxMeter(), game.meter + KIT.cigar * Math.min(1, game.slow / (game.slowTotal || CFG.slowDuration)));
   cigarOut(keepMeter);
-  game.slow = 0; sfx.slowOff();
-  game.btCool = CFG.btCooldown;
+  game.slow = 0; game.deep = false; sfx.slowOff();
+  game.btCool = stat.lighterCD();
   if (actx) lp.frequency.setTargetAtTime(20000, actx.currentTime, 0.2);
 }
 
@@ -4429,25 +4642,33 @@ const goldO = new THREE.Vector3(), goldEnd = new THREE.Vector3(), goldP = new TH
 function fire(h, g, t) {
   g.lastShot = t;
   const combat = game.state === 'wave', live = combat || game.state === 'intro' || game.state === 'relax';
-  const gold = combat && g.goldNext, freeze = combat && !gold && g.freezeLeft > 0;
-  if (live) { g.ammo--; if (g.ammo === 0) g.emptyAt = t; }
-  if (combat) { if (g.freezeLeft > 0) g.freezeLeft--; g.goldNext = Math.random() < stat.goldChance(); g.setLaser(); }
-  const d = g.def, shot = { hit: false, head: false };
-  g.muzzle.getWorldPosition(MZ);
-  if (gold) fireGold(MZ, h.dir, shot);
-  else for (let i = 0; i < d.pellets; i++) {
-    V2.copy(h.dir);
-    if (d.spread > 0) { V2.x += (Math.random() - 0.5) * 2 * d.spread; V2.y += (Math.random() - 0.5) * 2 * d.spread; V2.z += (Math.random() - 0.5) * 2 * d.spread; V2.normalize(); }
-    spawnBullet(MZ, V2, g.type, shot, freeze);
+  const emp = g.emp || (combat && te('t_holy') && game.slow > 0);          // HOLY SMOKES: every round, while the cigar burns
+  if (live) { g.ammo--; if (g.ammo === 0) g.emptyAt = t; if (g.emp) { g.emp = false; g.setLaser(); } }
+  const silver = combat && emp && te('t_silver') && Math.random() < 0.1;   // SILVER BULLET
+  const quick = combat && !!h.aimFoe && t - h.aimSince <= CFG.quickScope;
+  const mult = stat.dmgMult() * (emp ? stat.empMult() : 1) * (silver ? 3 : 1) * (quick && te('t_lightning') ? 1.5 : 1) * (combat && sweetTooth() ? 2 : 1);
+  const d = g.def, shot = { hit: false, head: false, emp, quick, live: combat, t, left: d.pellets, landed: false };
+  if (combat) {
+    if (cu('t_leech_c')) spillTea(0.3);
+    if (emp && cu('t_first_c')) spillTea(3);
+    if (emp && te('t_clarity') && game.meter >= stat.maxMeter() - 0.5 && Math.random() < 0.1) freeSmoke();
   }
-  g.kick = Math.min(0.7, g.kick + d.kick * (gold ? 1.6 : 1));
-  g.flash.visible = true; g.flashT = gold ? 0.09 : 0.045; g.flash.rotation.z = Math.random() * Math.PI;
-  g.flash.scale.setScalar(gold ? 2.4 : d.pellets > 1 || g.type === 'cannon' ? 1.6 : 1);
+  g.muzzle.getWorldPosition(MZ);
+  aimAssist(MZ, h.dir, V1);
+  for (let i = 0; i < d.pellets; i++) {
+    V2.copy(V1);
+    if (d.spread > 0) { V2.x += (Math.random() - 0.5) * 2 * d.spread; V2.y += (Math.random() - 0.5) * 2 * d.spread; V2.z += (Math.random() - 0.5) * 2 * d.spread; V2.normalize(); }
+    spawnBullet(MZ, V2, g.type, shot, { mult, emp, pierce: silver ? 6 : 0 });
+  }
+  g.kick = Math.min(0.7, g.kick + d.kick * (emp ? 1.4 : 1));
+  g.flash.visible = true; g.flashT = emp ? 0.07 : 0.045; g.flash.rotation.z = Math.random() * Math.PI;
+  g.flash.scale.setScalar(emp ? 1.9 : d.pellets > 1 || g.type === 'cannon' ? 1.6 : 1);
   ejectCasing(g, h);
   sfx.shot(g.type, MZ);
-  haptic(h, gold || g.type === 'cannon' || g.type === 'shotgun' ? 1.0 : 0.45, gold ? 90 : g.type === 'smg' ? 25 : 45);
+  haptic(h, emp || g.type === 'cannon' || g.type === 'shotgun' ? 1.0 : 0.45, emp ? 70 : g.type === 'smg' ? 25 : 45);
+  if (silver) popup('SILVER BULLET', PV.copy(MZ).addScaledVector(h.dir, 0.6).setY(MZ.y + 0.15), PAL.silver, 0.5);
   g.redraw(t);
-  if (live && g.ammo === 0 && !game.hintEmpty && game.mode !== 'relax') { game.hintEmpty = true; announce('EMPTY? LET GO', 'RELEASE THE GRIP TO RELOAD · THROW IT AT THEM', PAL.oxLight, 2.2); say('empty', { force: true }); }
+  if (live && g.ammo === 0 && !game.hintEmpty && game.mode !== 'relax') { game.hintEmpty = true; announce('EMPTY? LET GO', 'RELEASE THE GRIP TO RELOAD', PAL.oxLight, 2.2); say('empty', { force: true }); }
 }
 function fireGold(origin, dir, shot) {     // hitscan: kills everything along the line
   goldO.copy(origin); goldDir.copy(dir);
@@ -4506,7 +4727,7 @@ function updateThrown(dt) {
         V2.copy(g.prev).lerp(pos, wh.s); hitWorld(wh, V2, g.vel, 2);
         g.vel.multiplyScalar(-0.25); g.vel.y = 2; g.state = 'spent'; g.age = 0; g.clattered = false; continue;
       }
-      if (hit) {
+      if (hit && (ab('a_throw') || lv('tusk'))) {
         V2.copy(g.prev).lerp(pos, hit.s);
         damageMonster(hit.m, 3.2 * stat.dmgMult(), V2, g.vel, { head: hit.head, thrown: true, impulse: 2.0, shot: g.shot });
         if (lv('tusk')) { (g.hitSet || (g.hitSet = new Set())).add(hit.m); g.target = null; }     // RAW HEAD'S TUSK: straight on through
@@ -4550,7 +4771,7 @@ function releaseGun(h, forceThrow) {
   const sp = V1.length();
   g.prev.copy(g.mesh.position); g.age = 0; g.clattered = false;
   g.spinAxis.set(1, rand(-0.3, 0.3), rand(-0.3, 0.3)).normalize();
-  if (forceThrow || sp > CFG.throwSpeed) {           // THROW: it flies and can kill
+  if ((forceThrow || sp > CFG.throwSpeed) && canThrowGun() && game.mode !== 'relax') {   // THROW (a card lets you): it flies and can kill
     if (sp < 2) g.vel.copy(h.aimD).multiplyScalar(11).addScaledVector(UP, 0.8);
     else { g.vel.copy(V1).multiplyScalar(1.8); const l = g.vel.length(); if (l > 16) g.vel.setLength(16); else if (l < 6) g.vel.setLength(6); }
     g.state = 'thrown'; g.spin = rand(14, 20); g.target = findThrowTarget(g.mesh.position, g.vel); g.shot = { hit: false, head: false };
@@ -4560,7 +4781,7 @@ function releaseGun(h, forceThrow) {
     haptic(h, 0.15, 20);
   }
   thrownGuns.push(g); if (thrownGuns.length > 12) thrownGuns.shift().dispose();
-  if (reloadsOn()) { h.phase = 'wait'; h.timer = CFG.tossDelay; } else h.phase = 'none';
+  if (reloadsOn()) { h.phase = 'wait'; h.timer = game.state === 'wave' ? Math.max(CFG.tossDelay, (h.cdEnd || 0) - now() - tossTime()) : CFG.tossDelay; h.cdLen = h.cdEnd ? h.cdEnd - (h.cdStart || 0) : 1; } else h.phase = 'none';
   if (game.mode === 'relax') { relax.releases++; relax.stepReleases++; if (g.state === 'thrown') { relax.throws++; relax.stepThrows++; } }
 }
 function startToss(h) {           // the reload: a fresh gun is thrown at your hand
@@ -4608,7 +4829,10 @@ function tryCatch(h) {
     game.perfects++; sfx.perfect(h.pos); if (game.mode !== 'relax') game.nickels++;
     popup('PERFECT', PV.copy(h.pos).setY(h.pos.y + 0.13), PAL.sage, 0.3);
     if (game.state === 'wave' && game.slow <= 0) addMeter(4);
+    if (game.state === 'wave' && te('t_perfect')) addMeter(15);                  // PERFECT CATCH
   }
+  if (game.state === 'wave' && bl('g_catch')) addMeter((Math.abs(e) <= CFG.perfectWin ? 12 : 5) * bl('g_catch'));   // SURE HANDS
+  if (game.state === 'wave' && te('t_lemon') && tea.lemonDue) { tea.lemonDue = false; pourTea(5); popup('LEMON FRESH', PV.copy(h.pos).setY(h.pos.y + 0.2), PAL.sage, 0.35); }
   if (game.mode === 'relax') relaxCatch(h, e);
   const pf = Math.abs(e) <= CFG.perfectWin;
   say(pf ? 'perfect' : 'nice-catch', game.mode === 'relax' ? { chance: pf ? 0.6 : 0.4 } : {});   // chattier while you're learning
@@ -4618,6 +4842,11 @@ function attachGun(h, g) {
   h.holder.add(g.mesh); g.mesh.position.set(0, 0, 0); g.mesh.quaternion.identity(); g.mesh.scale.setScalar(1);
   h.gun = g; h.phase = 'held'; h.hoverGun = null; hideRings(h);
   g.setLaser(); g.dispKey = '';
+  if (game.mode !== 'relax' && game.state === 'wave') {   // in a fight, the reload cooldown starts as a fresh gun lands
+    let cd = stat.reloadCD();
+    if (ab('a_ambidex') && game.lastReloadSide && game.lastReloadSide !== h.side) cd *= 0.5;      // AMBIDEX
+    game.lastReloadSide = h.side; h.cdStart = now(); h.cdEnd = h.cdStart + cd;
+  }
   h.holder.getWorldPosition(V1);
   sfx.catch(V1); haptic(h, 0.6, 50);
   const col = new THREE.Color(g.def.color);
@@ -4634,6 +4863,7 @@ function missCatch(h) {
   sfx.fumble(V1); haptic(h, 0.5, 60);
   const busy = !!h.item;
   popup(busy ? 'HANDS FULL' : 'MISSED', V2.copy(V1).setY(V1.y + 0.13), PAL.oxLight, 0.3);
+  if (cu('g_catch_c') && game.state === 'wave' && game.hp > 1) { game.hp = Math.max(1, game.hp - 5); game.hurtFx = 0.5; sfx.hurt(); }   // BUTTERFINGERS
   h.phase = 'penalty'; h.timer = CFG.missPenalty; h.nextType = g.type;           // same gun turns up a second later
   h.missAt = now();
   if (game.mode === 'relax') relaxMiss();
@@ -4699,9 +4929,12 @@ function updateHand(h, dt, t) {
   h.prevHover = h.hoverItem;
 
   // your kit: a free hand squeezing at your belt takes the jar; a free hand's trigger in a fight brings out the lighter
-  const teaHeld = isDesktop ? h.deskGrip : h.grip;
-  if (h.item === 'tea' && !teaHeld) teaBack(h);
+  const teaHeld = isDesktop ? h.deskGrip : h.grip, inFight = game.state === 'wave';
+  const swing = () => h.qToss || peakVelocity(h, V1).length() > CFG.throwSpeed;
+  if (h.item === 'tea' && !teaHeld) { if (inFight && (ab('a_throwjar') || ab('a_shootjar') || ab('a_slip')) && swing()) throwJar(h, h.qToss ? V1.set(0, 0, 0) : V1.clone()); else teaBack(h); }
+  if (h.item === 'lighter' && !h.trigger && inFight && (ab('a_throwlighter') || ab('a_shootlighter')) && lighter.on && swing()) throwLighter(h, h.qToss ? V1.set(0, 0, 0) : V1.clone());
   if (h.item === 'lighter' && (!h.trigger || game.state !== 'wave')) lighterAway(h);
+  h.qToss = false;
   let tookKit = false;
   if (freeHand(h) && kitTeaOn() && (isDesktop ? h.qTea : gripDown && nearJar(h))) { takeTea(h); tookKit = true; }
   else if (freeHand(h) && h.triggerDown && game.state === 'wave' && game.mode !== 'relax') { takeLighter(h); tookKit = true; }
@@ -4770,10 +5003,12 @@ const KIT = {
   teaStart: 1,          // ...and starts the night full
   teaPerScore: 0.006,   // every kill pours a little, by what it's worth: a Buh Wolf 0.6 soul, a hellhound 0.9, Buh Bear 2.4
   drinkRate: 40,        // soul a second while the jar's at your lips
+  teaCD: 8,             // put the jar back and you can't take it again for this long
   grabR: 0.2,           // a free hand this close to the jar takes it when you squeeze
   mouthR: 0.13,         // the jar's rim this close to your mouth: you're drinking
-  lightR: 0.07,         // the flame this close to the cigar's tip...
-  lightT: 0.2,          // ...for this long lights it
+  lightR: 0.13,         // the flame this close to the cigar (its outer half and tip) or your mouth...
+  lightT: 0.1,          // ...for this long lights it
+  jarSide: 0.2, jarFwd: 0.07,   // the jar hangs on your hip, in line with your shoulder and a little in front
   cigar: 100,           // mojo per cigar
   jarH: 0.13, lighterH: 0.06, cigarL: 0.14,   // sizes in the game (your models are scaled to these)
 };
@@ -4790,7 +5025,7 @@ function updateBody(dt) {
   body.yaw += d * (1 - Math.exp(-0.7 * dt));
   body.fwd.set(-Math.sin(body.yaw), 0, -Math.cos(body.yaw)); body.right.set(-body.fwd.z, 0, body.fwd.x);
   body.waist.copy(head.pos).addScaledVector(head.fwdFlat, -0.07); body.waist.y = Math.max(0.42, head.pos.y * 0.6);
-  body.belt.copy(body.waist).addScaledVector(body.fwd, 0.16).addScaledVector(body.right, -0.11);   // the jar hangs at your front left
+  body.belt.copy(body.waist).addScaledVector(body.fwd, KIT.jarFwd).addScaledVector(body.right, KIT.jarSide * tea.side); body.belt.y -= 0.02;   // on your hip, left or right
   body.mouth.copy(head.pos).addScaledVector(head.up, -0.085).addScaledVector(head.fwd, 0.02);
 }
 
@@ -4818,7 +5053,14 @@ const flameTex = glowTexture('rgba(255,250,220,1)', 'rgba(255,150,40,0.85)'), em
 
 // the jar: open glass, tea to its level and a lemon slice riding on top
 const tea = { obj: new THREE.Group(), stand: new THREE.Group(), liquid: null, lemon: null, model: null, fillU: null, hand: null,
-  back: 0, backFrom: new THREE.Vector3(), backQ: new THREE.Quaternion(), gulpT: 0, drinking: false, atLips: false, note: 0, hints: 0 };
+  back: 0, backFrom: new THREE.Vector3(), backQ: new THREE.Quaternion(), gulpT: 0, drinking: false, atLips: false, note: 0, hints: 0,
+  side: -1 };                             // -1 your left hip, 1 your right (menu, or hang it on the other hip yourself)
+try { if (localStorage.getItem('gunfu_jar') === 'right') tea.side = 1; } catch (e) { /* storage blocked */ }
+function setJarSide(side) {
+  tea.side = side; const el = $('optJar'); if (el) el.value = side > 0 ? 'right' : 'left';
+  try { localStorage.setItem('gunfu_jar', side > 0 ? 'right' : 'left'); } catch (e) { /* storage blocked */ }
+}
+if ($('optJar')) { $('optJar').value = tea.side > 0 ? 'right' : 'left'; $('optJar').addEventListener('change', e => setJarSide(e.target.value === 'right' ? 1 : -1)); }
 {
   const H = KIT.jarH, R = 0.042, st = tea.stand;
   const glass = new THREE.Mesh(new THREE.CylinderGeometry(R, R * 0.95, H, 20, 1, true), kitMats.glass); glass.renderOrder = 6;
@@ -4927,8 +5169,9 @@ function loadKitModels() {
 // ---- the jar
 function kitTeaOn() { const s = game.state; return game.mode !== 'relax' && (s === 'intro' || s === 'wave' || s === 'cleared' || choosing()); }
 const freeHand = h => !!h.obj && !h.gun && !h.item && h.phase !== 'hover';
+function teaReady() { return !tea.gone && now() >= (tea.cdEnd || 0); }
 function nearJar(h) {
-  if (tea.hand || tea.back > 0 || !tea.obj.visible) return false;
+  if (tea.hand || tea.back > 0 || !tea.obj.visible || !teaReady()) return false;
   const d = h.pos.distanceTo(tea.obj.position);
   if (h.phase === 'incoming' && h.inT >= h.inDur - CFG.catchEarly) return d < 0.1;   // squeezing for a catch down by your belt: the catch wins
   return d < KIT.grabR;
@@ -4939,11 +5182,14 @@ function takeTea(h) {
   h.holder.add(tea.obj); tea.obj.position.set(0, 0.004, -0.035); tea.obj.quaternion.identity();
   sfx.teaGrab(h.pos); haptic(h, 0.35, 30);
 }
-function teaBack(h) {                    // let go: it goes back on your belt
+function teaBack(h) {                    // let go: it goes back on your belt (let go of it by your other hip and it hangs there from now on)
   h.item = null; if (tea.hand !== h) return;
+  V4.copy(body.waist).addScaledVector(body.fwd, KIT.jarFwd).addScaledVector(body.right, -KIT.jarSide * tea.side); V4.y -= 0.02;
+  if (h.pos.distanceTo(V4) < 0.22) { setJarSide(-tea.side); haptic(h, 0.3, 30); }
   tea.obj.getWorldPosition(tea.backFrom); tea.obj.getWorldQuaternion(tea.backQ);
   scene.add(tea.obj); tea.obj.position.copy(tea.backFrom); tea.obj.quaternion.copy(tea.backQ);
   tea.hand = null; tea.back = 1; tea.drinking = false; haptic(h, 0.2, 20);
+  if (game.mode !== 'relax') { tea.cdLen = stat.teaCD(); tea.cdEnd = now() + tea.cdLen; }      // the jar cools down once it's back on your hip
 }
 function pourTea(a, quiet) {             // what used to heal you fills the jar instead
   if (!(a > 0) || game.hp <= 0) return 0;
@@ -4952,7 +5198,7 @@ function pourTea(a, quiet) {             // what used to heal you fills the jar 
   if (got > 0) {
     game.teaAcc += got; game.teaT = 1.4;
     if (!quiet) sfx.teaPour(tea.obj.visible ? tea.obj.position : null);
-    if (tea.obj.visible) { const p = tea.obj.position; for (let i = 0; i < (quiet ? 2 : 6); i++) sparkFx.emit(p.x, p.y + 0.07, p.z, rand(-0.2, 0.2), rand(0.2, 0.6), rand(-0.2, 0.2), 1, 0.7, 0.25, 0.012, 0.35, 2, 2); }
+    if (tea.obj.visible && quiet !== 2) { const p = tea.obj.position; for (let i = 0; i < (quiet ? 2 : 6); i++) sparkFx.emit(p.x, p.y + 0.07, p.z, rand(-0.2, 0.2), rand(0.2, 0.6), rand(-0.2, 0.2), 1, 0.7, 0.25, 0.012, 0.35, 2, 2); }
   }
   return got;
 }
@@ -4964,7 +5210,12 @@ function teaHint() {                     // low on soul with tea in the jar: tel
 function updateTea(dt, t) {
   const on = kitTeaOn();
   if (!on) { if (tea.hand) teaBack(tea.hand); tea.back = 0; tea.obj.visible = false; return; }
+  if (tea.gone) { if (now() >= (tea.cdEnd || 0)) { tea.gone = false; tea.back = 0; } else { tea.obj.visible = false; return; } }   // a new jar turns up once the thrown one's cooled
   tea.obj.visible = true;
+  if (tea.hot > 0) {                       // HOT TEA: steaming
+    tea.hot -= dt; if (game.tea <= 0.01) tea.hot = 0;
+    if (Math.random() < dt * 14) { tea.obj.updateMatrixWorld(true); const r = tea.obj.localToWorld(V3.set(rand(-0.02, 0.02), KIT.jarH / 2, rand(-0.02, 0.02))); smokeFx.emit(r.x, r.y, r.z, rand(-0.03, 0.03), rand(0.08, 0.16), rand(-0.03, 0.03), 0.9, 0.9, 0.88, 0.01, rand(0.8, 1.2), -0.05, 1); }
+  }
   const f = clamp(game.tea / stat.teaCap(), 0, 1); setTeaLevel(f);
   if (tea.hand) {
     const h = tea.hand; tea.obj.updateMatrixWorld(true);
@@ -4973,14 +5224,19 @@ function updateTea(dt, t) {
     if (!lips) tea.atLips = false;
     const room = stat.maxHP() - game.hp;
     if (lips && game.hp > 0 && game.tea > 0.01 && room > 0.01) {
-      const amt = Math.min(game.tea, KIT.drinkRate * dt, room); game.tea -= amt; heal(amt); tea.drinking = true;
+      const mult = (tea.hot > 0 ? 1.5 : 1) * (te('t_smokedrink') && game.slow > 0 ? 1.5 : 1);    // HOT TEA, SMOKE DRINK
+      const amt = Math.min(game.tea, stat.drinkRate() * dt, room / mult); game.tea -= amt; heal(amt * mult); tea.drinking = true;
+      tea.lastDrink = now(); tea.lemonDue = true;
+      if (bl('t_cigar')) addMeter(0.5 * bl('t_cigar') * amt);                                     // SMOKE AND SUGAR
+      if (cu('t_cigar_c')) game.meter = Math.max(0, game.meter - 0.5 * amt);                      // SOUR STOMACH
+      if (te('t_heavy')) { game.drunk += amt; while (game.drunk >= 5) { game.drunk -= 5; game.heavyMax++; } }   // HEAVY DRINKER
       tea.gulpT -= dt; if (tea.gulpT <= 0) { tea.gulpT = 0.42; sfx.gulp(body.mouth); haptic(h, 0.16, 22); }
     } else {
       if (lips && !tea.note && game.hp > 0) { tea.note = 1; popup(game.tea <= 0.01 ? "JAR'S DRY" : 'FULL UP', PV.copy(head.pos).addScaledVector(head.fwd, 0.5).addScaledVector(head.up, -0.08), PAL.whiskey, 0.35); if (game.tea <= 0.01) sfx.denied(); }
       tea.drinking = false; tea.gulpT = 0.06;
     }
   } else {
-    Q1.setFromAxisAngle(UP, body.yaw).multiply(Q2.setFromAxisAngle(XAX, -0.3));   // hung leaning out a little, so you can see into it
+    Q1.setFromAxisAngle(UP, body.yaw).multiply(Q2.setFromAxisAngle(ZAX, -0.2 * tea.side)).multiply(Q2.setFromAxisAngle(XAX, -0.12));   // leaning out from your hip, so you can see into it
     if (tea.back > 0) {
       tea.back = Math.max(0, tea.back - dt / 0.16); const k = easeOutCubic(1 - tea.back);
       tea.obj.position.lerpVectors(tea.backFrom, body.belt, k); tea.obj.quaternion.slerpQuaternions(tea.backQ, Q1, k);
@@ -4999,13 +5255,11 @@ function takeLighter(h) {
   h.item = 'lighter'; lighter.hand = h; lighter.closeT = 0; lighter.sparkT = 0;
   h.holder.add(lighter.obj); lighter.obj.position.set(0, 0.012, -0.035); lighter.obj.quaternion.identity(); lighter.obj.visible = true;
   const why = game.slow > 0 ? 'lit' : btUsable() ? 'ok' : game.btCool > 0 ? 'cool' : 'none';
-  lighter.on = why === 'ok' || why === 'lit'; lighter.flame.visible = lighter.on;
+  lighter.on = why !== 'cool'; lighter.flame.visible = lighter.on;      // with no cigar it still lights (HOT TEA, or to throw it)
   h.holder.getWorldPosition(V4);
-  if (lighter.on) sfx.lighterFlick(V4);
-  else {
-    sfx.lighterFail(V4); lighter.sparkT = 0.25;
-    popup(why === 'cool' ? `COOLING ${Math.ceil(game.btCool)}` : 'NO CIGARS', V4.setY(V4.y + 0.13), PAL.whiskey, 0.3);
-  }
+  if (lighter.on) sfx.lighterFlick(V4); else { sfx.lighterFail(V4); lighter.sparkT = 0.25; }
+  if (why === 'cool') popup(`COOLING ${Math.ceil(game.btCool)}`, V4.setY(V4.y + 0.13), PAL.whiskey, 0.3);
+  else if (why === 'none') popup('NO CIGARS', V4.setY(V4.y + 0.13), PAL.whiskey, 0.3);
   if (why === 'ok') showCigar();
   haptic(h, 0.3, 25);
 }
@@ -5022,12 +5276,14 @@ function showCigar() {
 function lightCigar() {
   if (game.state !== 'wave' || !btUsable()) { cigar.state = 'none'; return; }
   game.meter = Math.max(0, game.meter - KIT.cigar);
-  cigar.state = 'lit'; cigar.heat = 0; cigar.smokeT = 0; cigar.exhaleT = 1.4; cigar.ash.visible = true;
+  cigar.state = 'lit'; cigar.heat = 0; cigar.heat2 = 0; cigar.smokeT = 0; cigar.exhaleT = 1.4; cigar.ash.visible = true;
   startSmokeTime();
+  if (bl('l_tea')) pourTea(15 * bl('l_tea'));            // SWEET SMOKE
+  if (cu('l_tea_c')) spillTea(15);                      // BITTER SMOKE
   cigar.obj.updateMatrixWorld(true); const p = cigar.obj.localToWorld(V4.set(0, 0, -KIT.cigarL));
   for (let i = 0; i < 10; i++) smokeFx.emit(p.x, p.y, p.z, head.fwd.x * 0.3 + rand(-0.15, 0.15), rand(0.05, 0.3), head.fwd.z * 0.3 + rand(-0.15, 0.15), 0.62, 0.6, 0.58, rand(0.01, 0.018), rand(0.8, 1.3), -0.12, 1.4);
   for (let i = 0; i < 10; i++) sparkFx.emit(p.x, p.y, p.z, rand(-0.4, 0.4), rand(0, 0.5), rand(-0.4, 0.4), 1, 0.55, 0.15, 0.01, rand(0.2, 0.4), 1, 2);
-  sfx.cigarLight(p); lighter.closeT = 0.45;
+  sfx.cigarLight(p); if (!ab('a_reverse')) lighter.closeT = 0.45;      // REVERSE TIME keeps the flame up for a second cigar
   if (lighter.hand) haptic(lighter.hand, 0.5, 60);
 }
 function cigarOut(stow) {               // smoke time's over: the butt drops (or, if the wave's done, it's put out and pocketed)
@@ -5039,8 +5295,8 @@ function cigarOut(stow) {               // smoke time's over: the butt drops (or
   cigar.vel.copy(head.fwd).multiplyScalar(0.5).addScaledVector(UP, 0.4).addScaledVector(head.rightFlat, rand(-0.3, 0.3)); cigar.spin = rand(5, 9);
 }
 function kitReset() {                    // between runs: everything back where it lives
-  for (const h of handList) { if (h.item === 'tea') teaBack(h); if (h.item === 'lighter') lighterAway(h); h.item = null; h.deskGrip = false; h.deskTrig = false; h.qTea = false; }
-  tea.back = 0;
+  for (const h of handList) { if (h.item === 'tea') teaBack(h); if (h.item === 'lighter') lighterAway(h); h.item = null; h.deskGrip = false; h.deskTrig = false; h.qTea = false; h.qToss = false; h.cdEnd = 0; h.aimFoe = null; }
+  tea.back = 0; tea.gone = false; tea.cdEnd = 0; tea.hot = 0; tea.lemonDue = false; clearTricks();
   if (cigar.state === 'falling') { camera.add(cigar.obj); placeCigar(); }
   cigar.state = 'none'; cigar.appear = 0; cigar.obj.visible = false; cigar.heat = 0;
 }
@@ -5055,12 +5311,30 @@ function updateLighter(dt, t) {
     const fl = 1 + 0.12 * Math.sin(t * 31) + 0.08 * Math.sin(t * 47 + 1.3);
     lighter.flame.scale.set(0.022 * (2 - fl), 0.042 * fl, 1);
   }
+  if (lighter.on && ab('a_hottea') && tea.obj.visible && !tea.gone && game.tea > 0.5 && !(tea.hot > 0)) {   // HOT TEA: the flame to the jar
+    tea.obj.updateMatrixWorld(true); const rim = tea.obj.localToWorld(V3.set(0, KIT.jarH * 0.3, 0));
+    if (fp.distanceTo(rim) < 0.13) { tea.heat = (tea.heat || 0) + dt; if (tea.heat >= TRICK.heatT) { tea.heat = 0; tea.hot = TRICK.hotFor; sfx.cigarLight(rim); popup('HOT TEA', PV.copy(rim).setY(rim.y + 0.15), PAL.ember, 0.4); } }
+    else tea.heat = 0;
+  }
+  if (lighter.on && cigar.state === 'lit' && ab('a_reverse') && !game.deep && game.meter >= KIT.cigar) {        // REVERSE TIME: hold it there, burn a second
+    if (fp.distanceTo(cigar.tip) < KIT.lightR) { cigar.heat2 = (cigar.heat2 || 0) + dt; if (cigar.heat2 >= TRICK.reverseT) burnSecond(); }
+    else cigar.heat2 = 0;
+  }
   if (lighter.on && cigar.state === 'unlit' && cigar.appear > 0.9) {
-    if (fp.distanceTo(cigar.tip) < KIT.lightR) {
+    V3.set(0, 0, -KIT.cigarL * cigar.rod.scale.z * 0.5); cigar.obj.localToWorld(V3);            // the middle of the cigar
+    const seg = V2.subVectors(cigar.tip, V3), k = clamp(V1.subVectors(fp, V3).dot(seg) / Math.max(1e-6, seg.lengthSq()), 0, 1);
+    const near = Math.min(fp.distanceTo(V3.addScaledVector(seg, k)), fp.distanceTo(body.mouth));
+    if (near < KIT.lightR) {
       cigar.heat += dt; if (Math.random() < dt * 20) smokeFx.emit(cigar.tip.x, cigar.tip.y, cigar.tip.z, rand(-0.05, 0.05), rand(0.05, 0.15), rand(-0.05, 0.05), 0.6, 0.58, 0.56, 0.008, 0.6, -0.1, 1);
       if (cigar.heat >= KIT.lightT) lightCigar();
     } else cigar.heat = Math.max(0, cigar.heat - dt * 2);
   }
+}
+function burnSecond() {             // REVERSE TIME: a second cigar, longer and slower
+  game.meter = Math.max(0, game.meter - KIT.cigar); const add = stat.smokeTime();
+  game.slow += add; game.slowTotal += add; game.deep = true; cigar.heat2 = 0;
+  announce('REVERSE TIME', 'TWO CIGARS', PAL.cream, 1.2); sfx.slowOn(); sfx.cigarLight(cigar.tip);
+  for (const h of handList) haptic(h, 0.8, 120); lighter.closeT = 0.4;
 }
 function updateCigar(dt, t) {
   if (cigar.state === 'falling') {
@@ -5074,7 +5348,7 @@ function updateCigar(dt, t) {
   cigar.appear = show ? Math.min(1, cigar.appear + dt / 0.15) : Math.max(0, cigar.appear - dt / 0.12);
   cigar.obj.visible = cigar.appear > 0.01; if (!cigar.obj.visible) return;
   cigar.obj.scale.setScalar(0.3 + 0.7 * cigar.appear);
-  const burn = cigar.state === 'lit' ? clamp(game.slow / CFG.slowDuration, 0, 1) : 1;
+  const burn = cigar.state === 'lit' ? clamp(game.slow / (game.slowTotal || CFG.slowDuration), 0, 1) : 1;
   cigar.rod.scale.z = 0.42 + 0.58 * burn;
   const tipZ = -KIT.cigarL * cigar.rod.scale.z;
   cigar.ember.position.set(0, 0, tipZ); cigar.glow.position.set(0, 0, tipZ - 0.004);
@@ -5094,12 +5368,13 @@ function updateCigar(dt, t) {
   }
 }
 function updateKit(dt, t) {
+  if (ab('a_cooloff') && game.state === 'wave' && (game.btCool > 0 || handList.some(h => h.phase === 'wait' && h.timer > 0.3))) pourTea(dt, 2);   // COOL OFF
   updateTea(dt, t);
   updateLighter(dt, t);
   updateCigar(dt, t);
 }
-function startSmokeTime() {
-  sfx.slowOn(); game.slow = CFG.slowDuration; game.nextBeat = 0;
+function startSmokeTime(free) {      // free: CLARITY, half a cigar's worth on the house
+  sfx.slowOn(); game.slow = game.slowTotal = stat.smokeTime() * (free ? 0.5 : 1); game.deep = false; game.nextBeat = 0;
   say('slow-blues', { delay: 0.2 });
   if (opts.doves) spawnDoves();
   announce('SMOKE TIME', '', PAL.cream, 1.1);
@@ -5113,20 +5388,295 @@ const DESK_HOME = { left: new THREE.Vector3(-0.17, -0.2, -0.32), right: new THRE
 function deskKit(kind, on) {
   if (!on) { for (const h of handList) { if (kind === 'tea') h.deskGrip = false; else h.deskTrig = false; } return true; }
   const h = [hands.left, hands.right].find(freeHand); if (!h) return false;
-  if (kind === 'tea') { if (!kitTeaOn()) return false; h.deskGrip = true; h.qTea = true; } else h.deskTrig = true;
+  if (kind === 'tea') { if (!kitTeaOn() || !teaReady()) return false; h.deskGrip = true; h.qTea = true; } else h.deskTrig = true;
   return true;
+}
+function deskToss() {               // desktop: G throws whatever a free hand is holding (a card has to let you)
+  for (const h of handList) if (h.item === 'lighter' || h.item === 'tea') { h.qToss = true; h.deskTrig = false; h.deskGrip = false; }
 }
 function deskReach(dt) {                 // the free hand goes up to your mouth while you drink or light up
   for (const h of handList) {
     if (!h.obj) continue;
     let tgt = DESK_HOME[h.side];
     if (h.item === 'tea' && h.deskGrip) tgt = DESK_LIPS;
-    else if (h.item === 'lighter' && h.deskTrig && cigar.state === 'unlit') {
-      V4.set(0, 0, -KIT.cigarL * cigar.rod.scale.z).applyQuaternion(cigar.obj.quaternion).add(cigar.obj.position);
+    else if (h.item === 'lighter' && h.deskTrig && (cigar.state === 'unlit' || (cigar.state === 'lit' && ab('a_reverse') && !game.deep && game.meter >= KIT.cigar))) {
+      V4.set(0, 0, -KIT.cigarL * cigar.rod.scale.z).applyQuaternion(cigar.obj.quaternion).add(cigar.obj.position);   // the cigar tip (REVERSE TIME: stay on it)
       V3.copy(lighter.obj.position).add(lighter.fp).applyQuaternion(h.obj.quaternion); tgt = V4.sub(V3);
+    } else if (h.item === 'lighter' && h.deskTrig && lighter.on && cigar.state !== 'unlit' && ab('a_hottea') && tea.obj.visible && !tea.hand && game.tea > 0.5 && !(tea.hot > 0)) {
+      tea.obj.updateMatrixWorld(true); V4.set(0, KIT.jarH * 0.3, 0); tea.obj.localToWorld(V4);   // HOT TEA: the flame to the jar (in camera space)
+      camera.worldToLocal(V4); V3.copy(lighter.obj.position).add(lighter.fp).applyQuaternion(h.obj.quaternion); tgt = V4.sub(V3);
     }
     h.obj.position.lerp(tgt, 1 - Math.exp(-12 * dt));
   }
+}
+
+// ---------------------------------------------------------------- TRICKS: the empowered round, skill shots, aim, cooldowns, and what the cards let you do
+// The first round in every gun is EMPOWERED (double damage, a gold sight). A SKILL SHOT is a kill on a foe you'd only had in sight
+// for half a second, with no misses since it showed and the first hit fired within 0.1 s of your sights landing on it: it builds
+// cigar. Abilities from the deck add things you can throw and shoot out of the air: guns, the lighter, the jar.
+const TRICK = {
+  stun: 1.5,            // seconds a thrown gun, lighter or jar stuns a foe
+  slow: 0.5,            // a slowed foe runs at half speed...
+  jarSlow: 4,           // ...for this long after a jar hits it
+  burn: 3, burnDps: 1.3, // a thrown lighter sets a foe burning for 3 s
+  blastR: 3, blastDmg: 4, // a shot lighter goes up: everything this close takes this much and catches fire
+  mistR: 3.5, slickR: 1.6, slipStun: 1.2,
+  heatT: 0.5, hotFor: 30, // hold the flame to the jar this long (HOT TEA) and it stays hot this long
+  reverseT: 0.6,        // keep the flame on a lit cigar this much longer to burn a second one (REVERSE TIME)
+};
+const TEMP = new THREE.Vector3(), TEMP2 = new THREE.Vector3();
+function spillTea(a) { if (a > 0) game.tea = Math.max(0, game.tea - a); }
+function sweetTooth() { return te('t_tooth') && (tea.drinking || now() - (tea.lastDrink || -9) < 1); }
+
+// ---- the aim cone: a bullet fired close enough to a foe bends onto it
+function aimAssist(o, dir, out) {
+  out.copy(dir);
+  if (game.state !== 'wave' && game.state !== 'intro') return out;
+  const cone = stat.cone(), range = stat.range(); let best = Math.cos(cone), bp = null;
+  for (const m of monsters) {
+    if (m.dead || m.def.ai === 'shadow' || (m.def.ai === 'stalker' && m.mat.opacity < 0.4)) continue;
+    for (const p of [m.headPos, m.capB]) {
+      TEMP.subVectors(p, o); const d = TEMP.length(); if (d < 0.4 || d > range) continue;
+      const c = TEMP.dot(dir) / d; if (c > best) { best = c; bp = p; }
+    }
+  }
+  if (bp) out.subVectors(bp, o).normalize();
+  return out;
+}
+// ---- what each gun's sights are on (quick shots), and what's in sight (skill shots)
+function updateAimTrack(h, t) {
+  if (!h.gun || game.state !== 'wave') { h.aimFoe = null; return; }
+  h.gun.muzzle.getWorldPosition(TEMP2);
+  let best = null, bd = 1e9;
+  for (const m of monsters) {
+    if (m.dead) continue;
+    TEMP.subVectors(m.capB, TEMP2); const along = TEMP.dot(h.dir); if (along < 0.5) continue;
+    const perp = Math.sqrt(Math.max(0, TEMP.lengthSq() - along * along)), r = (m.def.bodyR || 0.22) * m.scale * 1.8 + along * Math.tan(stat.cone());
+    if (perp < r && perp < bd) { bd = perp; best = m; }
+  }
+  if (best !== h.aimFoe) { h.aimFoe = best; h.aimSince = t; }
+}
+function updateSight(dt, t) {
+  const cosA = Math.cos(CFG.sightAngle);
+  for (const m of monsters) {
+    if (m.dead) continue;
+    TEMP.subVectors(m.capB, head.pos); const d = TEMP.length();
+    const inView = d > 0.3 && TEMP.dot(head.fwd) / d > cosA;
+    if (inView) { if (!m.inSight) { m.inSight = true; m.seenAt = t; } m.outT = 0; }
+    else if (m.inSight) { m.outT = (m.outT || 0) + dt; if (m.outT > 0.25) m.inSight = false; }
+  }
+}
+function markMiss(shot) {           // every pellet of a shot ended without touching a foe: that's a miss
+  if (!shot || !shot.live || shot.landed) return;
+  if (--shot.left <= 0) game.lastMissT = shot.t;
+}
+function isSkillShot(m, o) {
+  return !!(o.shot && o.shot.live && !o.thrown && m.firstQuick && m.seenAt != null && m.firstHitT - m.seenAt <= CFG.skillSight
+    && now() - m.seenAt <= CFG.skillSight + 0.6 && game.lastMissT < m.seenAt);
+}
+function skillShot(m) {
+  game.skills = (game.skills || 0) + 1; game.score += 150;
+  const mj = stat.skillMojo() + (te('t_smoked') ? KIT.cigar : 0);
+  if (mj > 0) game.meter = Math.min(stat.maxMeter(), game.meter + mj);
+  popup('SKILL SHOT', PV.copy(m.headPos).setY(m.headPos.y + 0.45), PAL.whiskey, 1.25); sfx.ding(m.headPos);
+  say('skill-shot', { delay: 0.2 });
+}
+function freeSmoke() {              // CLARITY: the smoke comes to you
+  if (game.state !== 'wave' || game.slow > 0) return;
+  popup('CLARITY', PV.copy(head.pos).addScaledVector(head.fwd, 1.2), PAL.cream, 0.9);
+  startSmokeTime(true);
+}
+
+// ---- what happens to foes: stunned, slowed, burning, and the second hit of AFTER BURN
+function stunMonster(m, s) {
+  if (m.dead || m.def.boss || m.def.ghost || m.def.ai === 'note' || m.def.ai === 'shadow') return;
+  if (ab('a_buck') && !m.bucked) { s *= 2; m.bucked = true; }          // GUN BUCK: the first stun on each foe runs twice as long
+  const first = !(m.stun > 0); m.stun = Math.max(m.stun || 0, s); m.knock.set(0, 0, 0);
+  if (m.state === 'windup') { m.state = 'run'; m.rig.face.material = m.eyeMat; }
+  if (first) popup('STUNNED', PV.copy(m.headPos).setY(m.headPos.y + 0.3), PAL.cream, 0.7);
+}
+function slowMonster(m, s) { if (!m.dead && m.def.ai !== 'note') m.slowT = Math.max(m.slowT || 0, s); }
+function setAlight(m, s, dps) { if (m.dead || m.def.ai === 'note') return; m.burnT = Math.max(m.burnT || 0, s); m.burnDps = Math.max(m.burnDps || 0, dps); }
+function queueAfterburn(m, d) {     // half of a hit lands again half a second later; hit again before then and each extra adds half as much again
+  if (!m.ab) m.ab = { amt: 0.5 * d, at: now() + 0.5, k: 0.25 };
+  else { m.ab.amt += m.ab.k * d; m.ab.k *= 0.5; }
+}
+function updateFoeStatus(gdt) {
+  const t = now();
+  for (const m of monsters) {
+    if (m.dead) { m.stun = m.slowT = m.burnT = 0; m.ab = null; continue; }
+    if (m.slowT > 0) m.slowT -= gdt;
+    if (m.stun > 0 && Math.random() < gdt * 12) { const h = m.headPos; sparkFx.emit(h.x + rand(-0.15, 0.15), h.y + 0.12, h.z + rand(-0.15, 0.15), rand(-0.3, 0.3), rand(0.1, 0.4), rand(-0.3, 0.3), 1, 0.95, 0.6, 0.02, 0.4, -0.5, 1); }
+    if (m.burnT > 0) {
+      m.burnT -= gdt; m.burnAcc = (m.burnAcc || 0) + m.burnDps * gdt;
+      if (Math.random() < gdt * 25) { const c = m.capB; sparkFx.emit(c.x + rand(-0.2, 0.2), c.y + rand(-0.3, 0.4), c.z + rand(-0.2, 0.2), rand(-0.2, 0.2), rand(0.5, 1.4), rand(-0.2, 0.2), 1, rand(0.35, 0.6), 0.1, rand(0.02, 0.04), rand(0.3, 0.6), -1, 1.5); }
+      if (m.burnAcc >= 0.4 || m.burnT <= 0) { const a = m.burnAcc; m.burnAcc = 0; damageMonster(m, a, m.capB, ZAX, { burn: true, impulse: 0 }); }
+      if (m.dead) continue;
+    }
+    if (m.ab && t >= m.ab.at) {
+      const a = m.ab.amt; m.ab = null;
+      const c = m.capB; for (let i = 0; i < 10; i++) sparkFx.emit(c.x, c.y, c.z, rand(-1, 1), rand(0, 1.5), rand(-1, 1), 1, 0.5, 0.15, 0.025, 0.35, 2, 2);
+      damageMonster(m, a, c, ZAX, { afterburn: true, impulse: 0.2 });
+    }
+  }
+}
+const foeSpeed = m => (m.slowT > 0 ? TRICK.slow : 1);
+
+// ---- cooldown dials: a ring at an empty hand while its reload cools, and over the jar while it does
+const dialGeo = new THREE.PlaneGeometry(1, 1);
+function dialMat(col) {
+  return new THREE.ShaderMaterial({ uniforms: { uF: { value: 0 }, uCol: { value: new THREE.Color(col) } }, transparent: true, depthWrite: false, depthTest: false,
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform float uF; uniform vec3 uCol; varying vec2 vUv;
+      void main(){ vec2 p = vUv * 2.0 - 1.0; float r = length(p); if (r > 1.0 || r < 0.68) discard;
+        float a = atan(p.x, p.y) / 6.2831853; if (a < 0.0) a += 1.0;
+        float on = step(a, uF); float edge = smoothstep(1.0, 0.92, r) * smoothstep(0.68, 0.76, r);
+        gl_FragColor = vec4(mix(vec3(0.95, 0.92, 0.85), uCol, on), edge * (0.25 + 0.7 * on)); }` });
+}
+const dials = { left: null, right: null, tea: null };
+function makeDial(col, size) { const m = new THREE.Mesh(dialGeo, dialMat(col)); m.scale.setScalar(size); m.renderOrder = 40; m.visible = false; m.frustumCulled = false; scene.add(m); return m; }
+dials.left = makeDial(0xe3aa3e, 0.07); dials.right = makeDial(0xe3aa3e, 0.07); dials.tea = makeDial(0xd98a4c, 0.08);
+function showDial(d, at, f) { d.visible = true; d.position.copy(at); d.quaternion.copy(head.quat); d.material.uniforms.uF.value = clamp(f, 0, 1); }
+function updateDials() {
+  const t = now();
+  for (const h of handList) {
+    const d = dials[h.side], left = !h.gun && game.state === 'wave' ? (h.cdEnd || 0) - t : 0, tot = h.cdLen || 1;   // the hand's reload cooldown
+    if (h.obj && left > 0.25 && game.mode !== 'relax') showDial(d, TEMP.copy(h.pos).addScaledVector(head.up, 0.07), 1 - left / tot); else d.visible = false;
+  }
+  const tl = (tea.cdEnd || 0) - t;
+  if (tea.obj.visible && !tea.hand && tl > 0) showDial(dials.tea, TEMP.copy(tea.obj.position).addScaledVector(UP, 0.12), 1 - tl / Math.max(0.1, tea.cdLen || 1)); else dials.tea.visible = false;
+}
+
+// ---- things you throw (the lighter, the jar) and shoot out of the air (them, and your guns)
+const airItems = [];
+function canThrowGun() { return ab('a_throw') || ab('a_shootgun') || lv('tusk') > 0; }
+function throwItem(kind, h, vel) {
+  const src = kind === 'lighter' ? lighter.obj : tea.obj, mesh = src.clone(true);
+  src.getWorldPosition(mesh.position); src.getWorldQuaternion(mesh.quaternion); mesh.visible = true; scene.add(mesh);
+  if (vel.length() < 2) vel.copy(head.fwd).multiplyScalar(10).addScaledVector(UP, 1.2);
+  else { vel.multiplyScalar(1.8); const l = vel.length(); if (l > 15) vel.setLength(15); else if (l < 6) vel.setLength(6); }
+  const it = { kind, mesh, vel: vel.clone(), prev: mesh.position.clone(), t: 0, tea: kind === 'jar' ? game.tea : 0, target: findThrowTarget(mesh.position, vel), spin: rand(8, 14) };
+  airItems.push(it); sfx.whoosh(mesh.position); haptic(h, 0.35, 30);
+  return it;
+}
+function throwLighter(h, vel) {     // the lighter flies; it's back in your pocket when the lighter's cooled down
+  const it = throwItem('lighter', h, vel);
+  it.lit = lighter.flame.visible;
+  h.item = null; lighter.hand = null; scene.add(lighter.obj); lighter.obj.visible = false; lighter.on = false; lighter.flame.visible = false;
+  if (cigar.state === 'unlit') cigar.state = 'none';
+  if (game.slow <= 0) game.btCool = Math.max(game.btCool, stat.lighterCD());
+}
+function throwJar(h, vel) {         // the jar and every drop in it: a new, empty one turns up when the jar's cooled down
+  throwItem('jar', h, vel);
+  h.item = null; tea.hand = null; tea.back = 0; scene.add(tea.obj); tea.obj.visible = false; tea.gone = true;
+  game.tea = 0; tea.hot = 0; tea.drinking = false;
+  tea.cdLen = stat.teaCD(); tea.cdEnd = now() + tea.cdLen;
+}
+function smashFx(p, kind) {
+  if (kind === 'jar') {
+    for (let i = 0; i < 26; i++) sparkFx.emit(p.x, p.y, p.z, rand(-2, 2), rand(0, 2.5), rand(-2, 2), 0.85, 0.95, 0.92, rand(0.01, 0.02), rand(0.3, 0.6), 6, 2);
+    for (let i = 0; i < 20; i++) inkFx.emit(p.x, p.y, p.z, rand(-1.5, 1.5), rand(0.3, 2), rand(-1.5, 1.5), 0.6, 0.32, 0.08, rand(0.025, 0.05), rand(0.4, 0.8), 8, 1.4);
+    sfx.propBreak('jar', p);
+  } else { for (let i = 0; i < 18; i++) sparkFx.emit(p.x, p.y, p.z, rand(-1.5, 1.5), rand(0, 2), rand(-1.5, 1.5), 1, 0.6, 0.2, 0.02, 0.4, 4, 2); sfx.clatter(p); }
+}
+function updateAir(dt) {
+  for (let i = airItems.length - 1; i >= 0; i--) {
+    const it = airItems[i], pos = it.mesh.position; it.t += dt; it.prev.copy(pos);
+    const tg = it.target;
+    if (tg && !tg.dead) { TEMP.copy(tg.capB).sub(pos).normalize(); const sp = Math.max(7, it.vel.length()); TEMP2.copy(it.vel).normalize().lerp(TEMP, 1 - Math.exp(-6 * dt)).normalize(); it.vel.copy(TEMP2).multiplyScalar(sp); it.vel.y -= 2 * dt; }
+    else it.vel.y -= 9.8 * dt;
+    pos.addScaledVector(it.vel, dt); it.mesh.rotateX(it.spin * dt);
+    if (it.kind === 'lighter' && it.lit && Math.random() < dt * 30) sparkFx.emit(pos.x, pos.y, pos.z, rand(-0.3, 0.3), rand(0, 0.4), rand(-0.3, 0.3), 1, 0.6, 0.2, 0.012, 0.3, 1, 2);
+    const hit = segHitMonster(it.prev, pos, 0.07, null);
+    if (hit) { airLand(it, hit.m, pos); airItems.splice(i, 1); continue; }
+    if (pos.y < 0.04 || it.t > 4) { pos.y = Math.max(0.02, pos.y); airLand(it, null, pos); airItems.splice(i, 1); }
+  }
+}
+function airLand(it, m, p) {        // it hit a foe, or the road
+  scene.remove(it.mesh);
+  if (it.kind === 'lighter') {
+    if (m && ab('a_throwlighter')) {
+      damageMonster(m, 1, p, it.vel, { thrown: true, item: true, impulse: 1.5 }); if (!m.dead) { stunMonster(m, TRICK.stun); setAlight(m, TRICK.burn, TRICK.burnDps); }
+      popup('LIT UP!', PV.copy(m.headPos).setY(m.headPos.y + 0.35), PAL.ember, 0.9); sfx.ignite(p);
+    } else smashFx(p, 'lighter');
+    return;
+  }
+  smashFx(p, 'jar');
+  if (m && ab('a_throwjar')) {
+    damageMonster(m, 0.5, p, it.vel, { thrown: true, item: true, impulse: 1.5 });
+    if (!m.dead) { stunMonster(m, TRICK.stun); slowMonster(m, TRICK.jarSlow); }
+    popup('SWEET!', PV.copy(m.headPos).setY(m.headPos.y + 0.35), PAL.whiskey, 0.9);
+  } else if (!m && ab('a_slip')) addZone('slick', p, TRICK.slickR, Math.max(2, it.tea));
+}
+function segHitAir(a, b) {          // a bullet against anything of yours in the air that a card lets you shoot
+  let best = null, bs = 2;
+  const test = (p, r, what, obj) => {
+    TEMP.subVectors(b, a); const L2 = TEMP.lengthSq(); if (L2 < 1e-8) return;
+    const s = clamp(TEMP2.subVectors(p, a).dot(TEMP) / L2, 0, 1); TEMP2.copy(a).addScaledVector(TEMP, s);
+    if (TEMP2.distanceTo(p) < r && s < bs) { bs = s; best = { what, obj, s }; }
+  };
+  if (ab('a_shootgun')) for (const g of thrownGuns) if ((g.state === 'thrown' || g.state === 'spent') && g.mesh.position.y > 0.3 && !g.rico) test(g.mesh.position, 0.13, 'gun', g);
+  for (const it of airItems) if ((it.kind === 'lighter' && ab('a_shootlighter')) || (it.kind === 'jar' && ab('a_shootjar'))) test(it.mesh.position, 0.12, it.kind, it);
+  return best;
+}
+function roadOf(p) { let best = 0, bd = -2; TEMP.subVectors(p, game.center).setY(0).normalize(); for (let i = 0; i < 4; i++) { const d = TEMP.dot(game.dirs[i]); if (d > bd) { bd = d; best = i; } } return best; }
+function shootAir(hit, b, at) {     // SHOOT GUN / SHOOT LIGHTER / SHOOT JAR
+  if (hit.what === 'gun') {
+    const g = hit.obj, gp = g.mesh.position, road = roadOf(gp);
+    let tgt = null, bd = 1e9;
+    for (const pass of [1, 0]) {
+      for (const m of monsters) { if (m.dead || m.def.ai === 'shadow' || m.def.ai === 'note') continue; if (pass && roadOf(m.capB) === road) continue; const d = m.capB.distanceTo(gp); if (d < bd) { bd = d; tgt = m; } }
+      if (tgt) break;
+    }
+    g.rico = true; g.vel.set(rand(-2, 2), 3, rand(-2, 2)); g.spin = 25; sfx.clang(gp);
+    if (tgt) {
+      goldBeam(gp.clone(), tgt.capB.clone());
+      damageMonster(tgt, b.dmg * 2, tgt.capB, TEMP.subVectors(tgt.capB, gp), { shot: b.shot, rico: true, impulse: 1.5 });
+      popup('RICOCHET', PV.copy(tgt.headPos).setY(tgt.headPos.y + 0.4), PAL.silver, 1.0);
+    }
+    return;
+  }
+  const it = hit.obj; airItems.splice(airItems.indexOf(it), 1); scene.remove(it.mesh);
+  if (hit.what === 'lighter') {     // it goes up
+    const p = it.mesh.position;
+    for (let i = 0; i < 70; i++) sparkFx.emit(p.x, p.y, p.z, rand(-4, 4), rand(-1, 4), rand(-4, 4), 1, rand(0.35, 0.65), 0.1, rand(0.03, 0.07), rand(0.4, 0.9), 4, 1.4);
+    for (let i = 0; i < 24; i++) smokeFx.emit(p.x, p.y, p.z, rand(-1, 1), rand(0.2, 1), rand(-1, 1), 0.3, 0.27, 0.25, rand(0.15, 0.3), rand(1, 1.8), -0.2, 1.5);
+    sfx.gold(p); for (const h of handList) haptic(h, 0.7, 90);
+    for (const m of monsters) { if (m.dead || m.def.ai === 'note') continue; if (m.capB.distanceTo(p) < TRICK.blastR) { damageMonster(m, TRICK.blastDmg, m.capB, TEMP.subVectors(m.capB, p), { blast: true, impulse: 2 }); if (!m.dead) setAlight(m, TRICK.burn * 0.7, TRICK.burnDps); } }
+    popup('KA-BOOM', PV.copy(p).setY(p.y + 0.4), PAL.ember, 1.3);
+  } else {                          // a mist of sweet tea: they wade through it
+    const p = TEMP2.copy(it.mesh.position); p.y = 0.02;
+    smashFx(it.mesh.position, 'jar'); addZone('mist', p, TRICK.mistR, Math.max(2, it.tea));
+    popup('SWEET MIST', PV.copy(it.mesh.position).setY(it.mesh.position.y + 0.3), PAL.whiskey, 1.0);
+  }
+}
+// ---- mist and slicks on the road
+const zones = [];
+const zoneMats = { mist: new THREE.MeshBasicMaterial({ color: 0xd8c098, transparent: true, opacity: 0.22, depthWrite: false, fog: false }),
+  slick: new THREE.MeshStandardMaterial({ color: 0x7a3c0e, roughness: 0.05, metalness: 0.2, transparent: true, opacity: 0.6, depthWrite: false }) };
+const zoneGeo = new THREE.CircleGeometry(1, 40); zoneGeo.rotateX(-Math.PI / 2);
+function addZone(kind, p, r, life) {
+  const mesh = new THREE.Mesh(zoneGeo, zoneMats[kind].clone()); mesh.position.set(p.x, kind === 'mist' ? 0.03 : 0.012, p.z); mesh.scale.setScalar(r); mesh.renderOrder = 3; scene.add(mesh);
+  zones.push({ kind, p: new THREE.Vector3(p.x, 0, p.z), r, life, t: 0, mesh, id: Math.random(), op: mesh.material.opacity });
+}
+function updateZones(gdt) {
+  for (let i = zones.length - 1; i >= 0; i--) {
+    const z = zones[i]; z.t += gdt;
+    const fade = clamp((z.life - z.t) / 1, 0, 1) * clamp(z.t / 0.3, 0, 1); z.mesh.material.opacity = z.op * fade;
+    if (z.kind === 'mist' && Math.random() < gdt * 14) { const a = rand(0, Math.PI * 2), r = Math.sqrt(Math.random()) * z.r; smokeFx.emit(z.p.x + Math.cos(a) * r, rand(0.1, 1.2), z.p.z + Math.sin(a) * r, rand(-0.1, 0.1), rand(0.02, 0.1), rand(-0.1, 0.1), 0.86, 0.76, 0.6, rand(0.12, 0.25), rand(1.5, 2.5), -0.05, 0.6); }
+    for (const m of monsters) {
+      if (m.dead || m.def.ai === 'note' || m.def.ai === 'flyer') continue;
+      if (Math.hypot(m.root.position.x - z.p.x, m.root.position.z - z.p.z) > z.r) continue;
+      if (z.kind === 'mist') slowMonster(m, 0.25);
+      else if (m.slipped !== z.id) { m.slipped = z.id; stunMonster(m, TRICK.slipStun); popup('SLIPPED', PV.copy(m.headPos).setY(m.headPos.y + 0.3), PAL.whiskey, 0.7); }
+    }
+    if (z.t >= z.life) { scene.remove(z.mesh); zones.splice(i, 1); }
+  }
+}
+function clearTricks() {            // a run ends: nothing left lying about
+  for (const it of airItems) scene.remove(it.mesh); airItems.length = 0;
+  for (const z of zones) scene.remove(z.mesh); zones.length = 0;
+  for (const d of Object.values(dials)) d.visible = false;
 }
 
 // ---------------------------------------------------------------- THE CROSSROADS DRESSED: props to shoot for nickels, and the night around them
@@ -6215,7 +6765,8 @@ function startRun() {
   Object.assign(game, { mode: 'fight', wave: 0, hp: CFG.baseHP, score: 0, kills: 0, headshots: 0, throwKills: 0, goldKills: 0, perfects: 0, combo: 0, bestCombo: 0,
     lastKillT: -99, recentKills: [], meter: 0, slow: 0, invuln: 0, spawnQueue: [], introStep: 0, newBest: false,
     pending: null, boons: {}, healAcc: 0, healT: 0, hintEmpty: false, btCool: 0, btWasUsable: false,
-    tea: CFG.baseHP * KIT.teaCap * KIT.teaStart, teaAcc: 0, teaT: 0,
+    tea: CFG.baseHP * KIT.teaCap * KIT.teaStart, teaAcc: 0, teaT: 0, bless: {}, curse: {}, abil: {}, tech: {}, deCount: { gun: 0, lighter: 0, tea: 0 },
+    heavyMax: 0, drunk: 0, skills: 0, lastMissT: -99, lastReloadSide: null, deep: false, slowTotal: 0, dealWas: 0,
     clock: CLOCK.start, nickels: 0, rewards: [], nextBoss: null, toJuke: false, deal: null, song: null, charmUsed: false,
     boss: null, bossDue: null, won: false, runStart: now(), alphas: [], tolls: 0, tollT: 0, preBoon: null, dealOffer: null, plates: 0, runTime: 0 });
   if (actx) lp.frequency.setTargetAtTime(20000, actx.currentTime, 0.05);
@@ -6329,8 +6880,8 @@ function waveClear() {
   const boss = game.waveCfg && game.waveCfg.boss;
   const bonus = (boss ? 1000 : 250) * game.wave; game.score += bonus;
   let sub = `BONUS +${bonus}`;
-  const wh = stat.waveHeal();                       // no free healing: SWEET HOME pours it into your jar
-  if (wh > 0) { const got = Math.round(pourTea(stat.maxHP() * wh)); if (got > 0) sub += `    TEA +${got}`; }
+  if (bl('t_wave')) { const got = Math.round(pourTea(15 * bl('t_wave'))); if (got > 0) sub += `    TEA +${got}`; }   // SWEET HOME
+  if (cu('t_wave_c') && game.tea > 0) { spillTea(15); sub += '    TEA -15'; }                                   // LEAKY JAR
   announce(game.won ? "THE DEVIL'S BEAT" : boss === 'rawhead' ? "RAW HEAD'S DOWN" : boss === 'queen' ? "THE QUEEN'S DOWN" : `WAVE ${game.wave} CLEAR`, sub, PAL.sage, game.won ? 3 : 1.7);
   sfx.clear(); if (!boss) say('wave-clear', { delay: 0.4 });
 }
@@ -6365,7 +6916,7 @@ function updateGame(dt, gdt, t) {
     game.slow -= dt;
     if (t > game.nextBeat) { sfx.heartbeat(); game.nextBeat = t + 0.85; }
     if (game.slow <= 0) endBulletTime(false);
-  } else if (game.state === 'wave') addMeter(stat.regen() * dt);       // STOPWATCH
+  }
   if (game.btCool > 0) game.btCool = Math.max(0, game.btCool - dt);
   const usable = btUsable();
   if (usable && !game.btWasUsable && game.state === 'wave') {
@@ -6405,7 +6956,7 @@ function updateGame(dt, gdt, t) {
 }
 function updateMonsters(gdt) {
   game.alphas.length = 0;
-  for (const m of monsters) { m.update(gdt); if (m.def.alpha && !m.dead) game.alphas.push(m); }
+  for (const m of monsters) { m.update(gdt * foeSpeed(m)); if (m.def.alpha && !m.dead) game.alphas.push(m); }
   if (gdt > 0) {
     for (let i = 0; i < monsters.length; i++) {
       const a = monsters[i]; if (a.dead || a.def.air || a.def.ghost || !a.root.visible) continue;
@@ -6468,7 +7019,7 @@ window.addEventListener('keydown', e => {
   desk.keys[e.code] = true;
   if (!isDesktop || e.repeat) return;
   if (e.code === 'KeyJ') desk.tapL = true; if (e.code === 'KeyK') desk.tapR = true;
-  if (e.code === 'KeyR') deskKit('tea', true); if (e.code === 'KeyF') deskKit('light', true);
+  if (e.code === 'KeyR') deskKit('tea', true); if (e.code === 'KeyF') deskKit('light', true); if (e.code === 'KeyG') deskToss();
   if (e.code === 'KeyE' || e.code === 'KeyQ') {     // E / Q = right / left grip; with Shift = throw
     const h = e.code === 'KeyE' ? hands.right : hands.left;
     if (h.gun) { h.qRelease = true; if (e.shiftKey) h.qThrow = true; }
@@ -6543,16 +7094,17 @@ function loop() {
   if (isDesktop) updateDesktopInput(dt);
   updateHead(); updateFeet(dt); updateBody(dt);
   if (game.state !== 'menu') {
-    game.timeScale = damp(game.timeScale, game.slow > 0 ? CFG.slowScale : 1, 9, dt);
+    game.timeScale = damp(game.timeScale, game.slow > 0 ? CFG.slowScale * (game.deep ? 0.55 : 1) : 1, 9, dt);
     A.rate = game.slow > 0 ? 0.6 : 1;
     const gdt = dt * game.timeScale; game.time += gdt;
-    for (const h of handList) updateHand(h, dt, t);
+    for (const h of handList) { updateHand(h, dt, t); updateAimTrack(h, t); }
+    if (game.state === 'wave') updateSight(dt, t);
     updateKit(dt, t);                  // the jar on your belt, the lighter, the cigar
     updateGame(dt, gdt, t);
     updateMonsters(gdt);
     updateWorld(gdt, dt, t);           // props, scenery fire, coins, debris, haints, the night's sounds
     updateBullets(gdt);
-    updateThrown(gdt);
+    updateThrown(gdt); updateAir(gdt); updateZones(gdt); updateFoeStatus(gdt); updateDials();
     if (game.mode === 'relax') updateTargets(dt, t);
     updateBeams(dt);
     updateCasings(gdt);
@@ -6579,13 +7131,14 @@ loadFoeModels();                       // any foe models you've dropped into mod
 loadKitModels();                       // models/sweet-tea.glb, lighter.glb and cigar.glb, if you've dropped them in
 
 // handy for testing from the console
-window.GUNFU = { game, monsters, hands, spawnMonster, startWave, setMeter: v => { game.meter = v; }, CFG, GUNS, BOONS, stat, desk, camera, scene, renderer,
+window.GUNFU = { game, monsters, hands, spawnMonster, startWave, setMeter: v => { game.meter = v; }, CFG, GUNS, BOONS, stat, KIT, desk, camera, scene, renderer,
   hud, portals, selectables, thrownGuns, showCage, showBoons, pickChoice, freezeMonster, releaseGun, damageMonster, heal, addMeter, feet, meterRing,
   relax, targets, sign, coach, startRelax, gunModel: () => gunModel,
   audio: () => ({ actx, master, sfx, SYN, music, sound, gtr: GTR.length, crackle: !!crackleBuf, duckBus, voiceBus }), cage, CAGE, cageLight,
   say, VO, VLINES, SFXF, SFX_DEFS, MTYPES, AREA1, waveConfig, startRun, startBoss, enterJuke, jukePick, juke, FOE_MODELS, spawnAt, killMonster, bossDown, igniteMonster, hitFlinch, playClip, attackPace,
   endRun, clockText, SONGS, SPECIAL, jukeInfo: jukeCardInfo,
-  kit: { KIT, tea, lighter, cigar, body, pourTea, takeTea, teaBack, takeLighter, lighterAway, lightCigar, deskKit, freeHand, smokeFx },
+  kit: { KIT, tea, lighter, cigar, body, pourTea, takeTea, teaBack, takeLighter, lighterAway, lightCigar, deskKit, freeHand, smokeFx, deskToss, teaReady },
+  deck: { BLESS, CURSE, ABIL, TECH, takeCard, dealCards, deckPools, deckOpen, bl, cu, ab, te, TRICK, airItems, zones, throwItem, stunMonster, skillShot, isSkillShot },
   world: { brk, scn, haints, coins, debris, amb, PROP_DEFS, SCENE_DEFS, TPL, WMODELS, WLOADED, tplFor, refreshProps, addProp, breakProp, hitProp, spillCoins, spawnHaint, buildScenery, segHitWorld, fireLight } };
 </script>
 </body>
