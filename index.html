@@ -140,6 +140,7 @@ const CFG = {
   catchLate: 0.14,    // ...and stays open this long after
   perfectWin: 0.07,   // within this of arrival = PERFECT catch
   missPenalty: 1.0,   // miss the catch: the gun appears in your hand after this long
+  crossReach: 0.25,   // AMBIDEX: how close your empty hand has to get to the other hand's reload to grab it
   headMult: 2.5,      // headshot damage multiplier
   cardDist: 1.45,
 };
@@ -293,7 +294,7 @@ const CURSE = [                    // each one's id is its mirrored blessing's, 
 ];
 const ABIL = [
   { id: 'a_throw',        cat: 'gun', name: 'THROW GUN',     lines: ['SWING AND LET GO TO THROW A GUN', 'BREAKS ARMOUR AND STUNS'] },
-  { id: 'a_ambidex',      cat: 'gun', name: 'AMBIDEX',       lines: ['RELOAD ONE HAND, THEN THE OTHER', 'EACH SWAP HALVES THE COOLDOWN'] },
+  { id: 'a_ambidex',      cat: 'gun', name: 'AMBIDEX',       lines: ['EITHER HAND CATCHES EITHER GUN', "CATCH THE OTHER'S: HALF COOLDOWN"] },
   { id: 'a_shootgun',     cat: 'gun', name: 'SHOOT GUN',     lines: ['SHOOT A GUN OUT OF THE AIR', 'IT RICOCHETS: X2 ON ANOTHER ROAD'] },
   { id: 'a_buck',         cat: 'gun', name: 'GUN BUCK',      lines: ['THE FIRST STUN ON EACH FOE', 'LASTS TWICE AS LONG'] },
   { id: 'a_throwlighter', cat: 'lighter', name: 'THROW LIGHTER', lines: ['SWING AND LET GO OF THE TRIGGER', 'STUNS AND SETS THEM BURNING'] },
@@ -2105,7 +2106,7 @@ function updateBullets(dt) {
       V1.copy(b.pos); V2.copy(b.vel).multiplyScalar(dt).add(b.pos);
       if (game.mode === 'relax') {
         const th = segHitTargets(V1, V2, 0);
-        if (th) { V3.copy(V1).lerp(V2, th.s); hitTarget(th.tg, V3, false, b.emp); b.active = false; continue; }
+        if (th) { V3.copy(V1).lerp(V2, th.s); hitTarget(th.tg, V3, false, b.emp); if (b.emp) empImpact(V3); b.active = false; continue; }
         if (signHit(V1, V2)) { b.active = false; startFightFromRelax(); continue; }
       }
       const hit = segHitMonster(V1, V2, 0, b.hitSet), wh = segHitWorld(V1, V2, b.hitSet), air = game.state === 'wave' ? segHitAir(V1, V2) : null;
@@ -2115,7 +2116,7 @@ function updateBullets(dt) {
         if (b.pierce > 0 && pr) { b.pierce--; b.hitSet.add(pr); } else { b.active = false; markMiss(b.shot); continue; }
       } else if (hit) {
         const m = hit.m, wasHead = hit.head;
-        V3.copy(V1).lerp(V2, hit.s); if (b.shot) b.shot.landed = true;
+        V3.copy(V1).lerp(V2, hit.s); if (b.shot) b.shot.landed = true; if (b.emp) empImpact(V4.copy(b.vel).setLength(m.door && !hit.head ? -0.55 : -0.2).add(V3));   // out in front of the body (or the door)
         damageMonster(m, b.dmg * (wasHead ? CFG.headMult : 1), V3, b.vel, { head: wasHead, impulse: b.impulse, shot: b.shot, emp: b.emp });
         if (b.pierce > 0) { b.pierce--; b.hitSet.add(m); }
         else { b.active = false; continue; }
@@ -2129,6 +2130,7 @@ function updateBullets(dt) {
         continue;
       }
       b.travel += V1.distanceTo(V2); b.pos.copy(V2); b.life += dt;
+      if (b.emp) for (let i = 0; i < 3; i++) { const k = Math.random(); sparkFx.emit(V1.x + (V2.x - V1.x) * k, V1.y + (V2.y - V1.y) * k, V1.z + (V2.z - V1.z) * k, rand(-0.25, 0.25), rand(-0.1, 0.35), rand(-0.25, 0.25), 1, rand(0.55, 0.8), 0.15, rand(0.008, 0.014), rand(0.15, 0.3), 0.6, 3); }   // its ember trail
       if (b.life > 1.2 || b.travel > b.maxTravel) { b.active = false; markMiss(b.shot); continue; }
     }
     const speed = b.vel.length() || 1, len = Math.min(b.travel, game.slow > 0 ? 0.9 : 0.55);
@@ -3694,6 +3696,12 @@ function creakAt(d, t, g = 0.3, len = 0.6) {    // old iron and wood under strai
   o.connect(bp); bp.connect(gg); gg.connect(d); o.start(t); o.stop(t + len + 0.15);
 }
 const SYN = {                      // the built-in sounds; each one steps aside when its ElevenLabs file is there (see sfx below)
+  empRing(pos) {                   // layered over the empowered round's shot: a faint ring off the round and a deeper thump under it
+    if (!actx) return; const t = actx.currentTime, R = A.rate, D = 1 / R, d = out(pos, 0.8);
+    tone(d, t + 0.005, 0.5 * D, 2380 * R, { to: 2050 * R, gain: 0.06 }); tone(d, t + 0.005, 0.32 * D, 3570 * R, { to: 3200 * R, gain: 0.03 });
+    tone(d, t, 0.2 * D, 92 * R, { to: 36 * R, gain: 0.5 });
+    noise(d, t + 0.01, 0.2 * D, { freq: 5600 * R, to: 2000 * R, q: 2.4, gain: 0.14 });
+  },
   shot(type, pos) {
     if (!actx) return; const t = actx.currentTime, R = A.rate, D = 1 / R, d = out(pos, 1);
     if (type === 'pistol') {
@@ -3910,7 +3918,7 @@ function loopFile(name, dur, vol = 1) {
   return true;
 }
 const SFXMAP = {                  // built-in sound -> ElevenLabs file (return true if the file played)
-  shot: (type, pos) => { const g = GUNSND[type] || GUNSND.pistol; return F('shot', pos, g[0], { rate: g[1], jit: 0.04, world: true }); },
+  shot: (type, pos, emp) => { const g = GUNSND[type] || GUNSND.pistol; return F('shot', pos, g[0] * (emp ? 1.2 : 1), { rate: g[1] * (emp ? 0.87 : 1), jit: emp ? 0.02 : 0.04, world: true }); },
   dry: pos => F('dry-fire', pos, 1, { jit: 0.04 }),
   whoosh: pos => F('gun-throw', pos, 1, { jit: 0.06, world: true }),
   toss: (pos, T) => F('gun-incoming', pos, 1, { at: T }),
@@ -4664,6 +4672,34 @@ function endBulletTime(keepMeter) {      // keepMeter: the wave's done, so what'
 
 // ---------------------------------------------------------------- shooting
 const goldO = new THREE.Vector3(), goldEnd = new THREE.Vector3(), goldP = new THREE.Vector3(), goldDir = new THREE.Vector3(), goldFirst = new THREE.Vector3();
+// ---- the EMPOWERED round's own look: a gold flash and shock ring off the barrel, an ember trail, a gold starburst where it lands
+const flashMatEmp = flashMat.clone(); flashMatEmp.color.setHex(0xffc456);
+const EMP_RING = new THREE.RingGeometry(0.72, 1, 36);
+const empRings = [];
+for (let i = 0; i < 10; i++) {
+  const m = new THREE.Mesh(EMP_RING, new THREE.MeshBasicMaterial({ color: 0xffbf48, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, side: THREE.DoubleSide, fog: false }));
+  m.visible = false; m.renderOrder = 25; m.frustumCulled = false; scene.add(m); empRings.push({ mesh: m, t: 1, dur: 0.2, r0: 0.02, r1: 0.2 });
+}
+function empRing(p, dir, r0, r1, dur) {   // a ring that flies open and fades (dir: which way it faces; none: it faces you)
+  const R = empRings.reduce((a, x) => (x.t / x.dur > a.t / a.dur ? x : a), empRings[0]);
+  R.mesh.position.copy(p); R.mesh.lookAt(dir ? TEMP.copy(p).add(dir) : head.pos);
+  R.t = 0; R.dur = dur; R.r0 = r0; R.r1 = r1; R.mesh.visible = true; R.mesh.scale.setScalar(r0);
+}
+function updateEmpFx(dt) {
+  for (const R of empRings) {
+    if (!R.mesh.visible) continue;
+    R.t += dt; const k = R.t / R.dur; if (k >= 1) { R.mesh.visible = false; continue; }
+    R.mesh.scale.setScalar(R.r0 + (R.r1 - R.r0) * (1 - (1 - k) * (1 - k))); R.mesh.material.opacity = (1 - k) * (1 - k) * 0.95;
+  }
+}
+function empMuzzle(p, dir) {
+  empRing(p, dir, 0.01, 0.07, 0.16); empRing(V4.copy(p).addScaledVector(dir, 0.12), dir, 0.008, 0.045, 0.13);
+  for (let i = 0; i < 16; i++) { const k = rand(2, 7); sparkFx.emit(p.x, p.y, p.z, dir.x * k + rand(-0.9, 0.9), dir.y * k + rand(-0.5, 1), dir.z * k + rand(-0.9, 0.9), 1, rand(0.68, 0.86), 0.22, rand(0.008, 0.016), rand(0.12, 0.3), 2, 3); }
+}
+function empImpact(p) {
+  empRing(p, null, 0.03, 0.5, 0.26);
+  for (let i = 0; i < 24; i++) sparkFx.emit(p.x, p.y, p.z, rand(-3, 3), rand(-0.8, 3.6), rand(-3, 3), 1, rand(0.7, 0.9), 0.28, rand(0.014, 0.03), rand(0.22, 0.48), 5, 2);
+}
 function fire(h, g, t) {
   g.lastShot = t;
   const combat = game.state === 'wave', live = combat || game.state === 'intro' || game.state === 'relax';
@@ -4686,10 +4722,12 @@ function fire(h, g, t) {
     spawnBullet(MZ, V2, g.type, shot, { mult, emp, pierce: silver ? 6 : 0 });
   }
   g.kick = Math.min(0.7, g.kick + d.kick * (emp ? 1.4 : 1));
-  g.flash.visible = true; g.flashT = emp ? 0.07 : 0.045; g.flash.rotation.z = Math.random() * Math.PI;
-  g.flash.scale.setScalar(emp ? 1.9 : d.pellets > 1 || g.type === 'cannon' ? 1.6 : 1);
+  g.flash.visible = true; g.flashT = emp ? 0.08 : 0.045; g.flash.rotation.z = Math.random() * Math.PI;
+  g.flash.scale.setScalar(emp ? 1.8 : d.pellets > 1 || g.type === 'cannon' ? 1.6 : 1);
+  g.flash.traverse(c => { if (c.isMesh) c.material = emp ? flashMatEmp : flashMat; });   // the empowered round's flash is gold
+  if (emp) { empMuzzle(MZ, V1); sfx.empRing(MZ); }
   ejectCasing(g, h);
-  sfx.shot(g.type, MZ);
+  sfx.shot(g.type, MZ, emp);
   haptic(h, emp || g.type === 'cannon' || g.type === 'shotgun' ? 1.0 : 0.45, emp ? 70 : g.type === 'smg' ? 25 : 45);
   if (silver) popup('SILVER BULLET', PV.copy(MZ).addScaledVector(h.dir, 0.6).setY(MZ.y + 0.15), PAL.silver, 0.5);
   g.redraw(t);
@@ -4862,21 +4900,46 @@ function tryCatch(h) {
   const pf = Math.abs(e) <= CFG.perfectWin;
   say(pf ? 'perfect' : 'nice-catch', game.mode === 'relax' ? { chance: pf ? 0.6 : 0.4 } : {});   // chattier while you're learning
 }
-function attachGun(h, g) {
+function attachGun(h, g, cross) {
   g.state = 'held'; g.hover = false;
   h.holder.add(g.mesh); g.mesh.position.set(0, 0, 0); g.mesh.quaternion.identity(); g.mesh.scale.setScalar(1);
   h.gun = g; h.phase = 'held'; h.hoverGun = null; hideRings(h);
   g.setLaser(); g.dispKey = '';
   if (game.mode !== 'relax') {   // the reload cooldown starts as a fresh gun lands (between waves too)
-    let cd = stat.reloadCD();
-    if (ab('a_ambidex') && game.lastReloadSide && game.lastReloadSide !== h.side) cd *= 0.5;      // AMBIDEX
-    game.lastReloadSide = h.side; h.cdStart = now(); h.cdEnd = h.cdStart + cd;
+    const cd = stat.reloadCD() * (cross ? 0.5 : 1);                                    // AMBIDEX: caught the other hand's gun
+    h.cdStart = now(); h.cdEnd = h.cdStart + cd; h.cdLen = cd;
   }
   h.holder.getWorldPosition(V1);
   sfx.catch(V1); haptic(h, 0.6, 50);
   const col = new THREE.Color(g.def.color);
   for (let i = 0; i < 12; i++) sparkFx.emit(V1.x, V1.y + 0.03, V1.z, rand(-1, 1), rand(0, 1.5), rand(-1, 1), col.r, col.g, col.b, 0.02, 0.3, 2, 2);
   if (g.type !== 'pistol') popup(g.def.name, V2.copy(V1).setY(V1.y + 0.16), g.def.css, 0.3);
+}
+function otherHand(h) { return h.side === 'left' ? hands.right : hands.left; }
+function ownDue(h) { return h.phase === 'incoming' && h.inT >= h.inDur - CFG.catchEarly; }      // its own reload is in its catch window
+function crossGun(h) {               // AMBIDEX: the other hand's reload, in reach of this empty hand
+  if (!ab('a_ambidex') || game.mode === 'relax' || h.gun || h.item || h.phase === 'hover' || h.phase === 'held' || (isDesktop && ownDue(h))) return null;   // in VR, reaching over wins even if your own is due
+  const o = otherHand(h);
+  if (o.phase !== 'incoming' || !o.incoming || o.inT < o.inDur * 0.2) return null;
+  if (isDesktop) return o.inT >= o.inDur - CFG.catchEarly ? o : null;               // desktop: press the other grip in its catch window
+  h.holder.getWorldPosition(V3);
+  return V3.distanceTo(o.incoming.mesh.position) <= CFG.crossReach ? o : null;
+}
+function crossCatch(h, o) {          // this hand takes the other hand's gun; whatever this hand had coming goes to the other hand
+  const g = o.incoming; o.incoming = null; hideRings(o); hideRings(h);
+  const mine = { phase: h.phase, timer: h.timer, inc: h.incoming, inT: h.inT, inDur: h.inDur, next: h.nextType, cdS: h.cdStart, cdE: h.cdEnd, cdL: h.cdLen };
+  h.incoming = null; h.nextType = null;
+  o.nextType = mine.next; o.cdStart = mine.cdS; o.cdEnd = mine.cdE; o.cdLen = mine.cdL;
+  if (mine.phase === 'incoming' && mine.inc) {        // its own gun, already in the air: it turns and flies to the other hand
+    o.incoming = mine.inc; o.phase = 'incoming'; o.inStart.copy(mine.inc.mesh.position);
+    o.inT = 0; o.inDur = Math.max(0.4, mine.inDur - mine.inT); o.cued = false; o.tickIdx = 0;
+  } else if (mine.phase === 'wait' || mine.phase === 'penalty') { o.phase = mine.phase; o.timer = mine.timer; }
+  else { o.phase = 'wait'; o.timer = CFG.tossDelay; }
+  attachGun(h, g, true);
+  popup('AMBIDEX', PV.copy(h.pos).setY(h.pos.y + 0.13), PAL.whiskey, 0.35);
+  if (game.state === 'wave' && bl('g_catch')) addMeter(5 * bl('g_catch'));                                   // SURE HANDS
+  if (game.state === 'wave' && te('t_lemon') && tea.lemonDue) { tea.lemonDue = false; pourTea(5); popup('LEMON FRESH', PV.copy(h.pos).setY(h.pos.y + 0.2), PAL.sage, 0.35); }
+  say('nice-catch', { chance: 0.5 });
 }
 function missCatch(h) {
   const g = h.incoming; h.incoming = null; hideRings(h);
@@ -4965,12 +5028,18 @@ function updateHand(h, dt, t) {
   else if (freeHand(h) && h.triggerDown && game.state === 'wave' && game.mode !== 'relax') { takeLighter(h); tookKit = true; }
   h.qTea = false;
   if (h.gun && (gripUp || forceThrow)) releaseGun(h, forceThrow);
+  const cross = crossGun(h);
   if (gripDown && !tookKit && !h.item) {
-    if (h.phase === 'incoming') tryCatch(h);
+    if (cross) crossCatch(h, cross);
+    else if (h.phase === 'incoming') tryCatch(h);
     else if (h.phase === 'hover') attachGun(h, h.hoverGun);
     else if (h.phase === 'penalty' && game.mode === 'relax' && now() - h.missAt < 0.6) lateHint(h);
   }
   if (h.phase !== 'held' && h.phase !== 'none') updateReload(h, dt, t);
+  if (cross && !h.gun && h.phase !== 'incoming') {          // AMBIDEX: the other hand's gun is in reach: a gold ring says grab it
+    if (!h.crossCue) { h.crossCue = true; haptic(h, 0.3, 18); }
+    h.ringB.visible = true; h.ringB.position.copy(h.pos); h.ringB.quaternion.copy(head.quat); h.ringB.scale.setScalar(0.06); h.ringB.material.color.setHex(0xe3aa3e);
+  } else if (h.crossCue) { h.crossCue = false; if (h.phase !== 'incoming' && h.phase !== 'hover') h.ringB.visible = false; }
 
   const g = h.gun;
   if (g) {
@@ -7128,7 +7197,7 @@ function loop() {
     updateGame(dt, gdt, t);
     updateMonsters(gdt);
     updateWorld(gdt, dt, t);           // props, scenery fire, coins, debris, haints, the night's sounds
-    updateBullets(gdt);
+    updateBullets(gdt); updateEmpFx(gdt);
     updateThrown(gdt); updateAir(gdt); updateZones(gdt); updateFoeStatus(gdt); updateDials();
     if (game.mode === 'relax') updateTargets(dt, t);
     updateBeams(dt);
