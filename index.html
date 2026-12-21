@@ -1834,7 +1834,7 @@ const AI = {
         break;
       }
       case 'charge': {
-        const sp = (m.def.boss ? 8 : 7.2) * Math.min(1, 0.3 + m.st * 3);
+        const sp = (m.def.boss ? 8 : 7.2) * Math.min(1, 0.3 + m.st * 3) * (m.chargeSlow || 1);     // Raw Head's spots slow him
         p.addScaledVector(m.vel, sp * dt); m.lock -= sp * dt;
         m.animRun(dt * 2.6, c.dist);
         if (!m.hitDone && c.dist < (m.def.boss ? 0.9 : 0.6)) { m.hitDone = true; hurtPlayer(m); }   // still on its line: the tusks catch you
@@ -1891,6 +1891,7 @@ const AI = {
   },
   rawhead(m, dt, c) {            // Raw Head: charges like the razorback he was; shot apart, his skull is all that's left to hit
     const p = m.root.position;
+    updateRawSpots(m, dt);
     if (m.state === 'run') m.setState('approach');
     if (m.state === 'collapse') {
       const r = m.rig, k = Math.min(1, m.st / 0.5);
@@ -1907,12 +1908,14 @@ const AI = {
     }
     if (m.state === 'approach') {
       m.face(dt, c.nx, c.nz, 6);
-      if (c.dist > 6.5) { const st = m.speed * dt; p.x += c.nx * st; p.z += c.nz * st; }
-      m.animRun(dt * (c.dist > 6.5 ? 1 : 0.4), c.dist);
-      if ((c.dist < 7.5 && m.st > 1.2) || m.st > 4) { m.setState('paw'); sfx.snort(m.headPos); }
+      if (m.backOff && c.dist >= 6.5) m.backOff = false;
+      if (m.backOff) { const st = m.speed * 1.2 * dt; p.x -= c.nx * st; p.z -= c.nz * st; }           // a broken charge: he backs off to work up another
+      else if (c.dist > 6.5) { const st = m.speed * dt; p.x += c.nx * st; p.z += c.nz * st; }
+      m.animRun(dt * (c.dist > 6.5 || m.backOff ? 1 : 0.4), c.dist);
+      if (!m.backOff && ((c.dist < 7.5 && m.st > 1.2) || m.st > 4)) { m.setState('paw'); sfx.snort(m.headPos); }
       return;
     }
-    if (m.state === 'paw' && m.st > 1.1 && m.stagger <= 0) { m.setState('charge'); m.vel.set(c.nx, 0, c.nz); m.lock = c.dist + 3; m.hitDone = false; sfx.charge(m.headPos); return; }
+    if (m.state === 'paw' && m.st > 1.1 && m.stagger <= 0) { m.setState('charge'); m.vel.set(c.nx, 0, c.nz); m.lock = c.dist + 3; m.hitDone = false; sfx.charge(m.headPos); startSpots(m); return; }
     if (m.state === 'paw') { m.face(dt, c.nx, c.nz, 10); m.animPaw(m.st); return; }
     AI.charger(m, dt, c);
   },
@@ -2109,6 +2112,8 @@ function updateBullets(dt) {
         if (signHit(V1, V2)) { b.active = false; startFightFromRelax(); continue; }
       }
       const hit = segHitMonster(V1, V2, 0, b.hitSet), wh = segHitWorld(V1, V2, b.hitSet), air = game.state === 'wave' ? segHitAir(V1, V2) : null;
+      const ws = game.state === 'wave' ? segHitSpot(V1, V2) : null;
+      if (ws && (!hit || hit.m === ws.m || ws.s <= hit.s + 0.02) && (!wh || ws.s < wh.s) && (!air || ws.s < air.s)) { V3.copy(V1).lerp(V2, ws.s); if (b.shot) b.shot.landed = true; hitSpot(ws, b, V3); b.active = false; continue; }   // Raw Head's weak spots
       if (air && (!hit || air.s < hit.s) && (!wh || air.s < wh.s)) { V3.copy(V1).lerp(V2, air.s); shootAir(air, b, V3); b.active = false; continue; }   // your own gun, lighter or jar
       if (wh && (!hit || wh.s < hit.s)) {             // a prop, a haint or the scenery got in the way first
         V3.copy(V1).lerp(V2, wh.s); const pr = wh.prop; hitWorld(wh, V3, b.vel, 1);
@@ -3695,6 +3700,11 @@ function creakAt(d, t, g = 0.3, len = 0.6) {    // old iron and wood under strai
   o.connect(bp); bp.connect(gg); gg.connect(d); o.start(t); o.stop(t + len + 0.15);
 }
 const SYN = {                      // the built-in sounds; each one steps aside when its ElevenLabs file is there (see sfx below)
+  spotOn(pos) {                    // one of Raw Head's weak spots lights up
+    if (!actx) return; const t = actx.currentTime, R = A.rate, D = 1 / R, d = out(pos, 0.9);
+    tone(d, t, 0.16 * D, 2200 * R, { to: 3100 * R, gain: 0.09 }); tone(d, t + 0.02, 0.22 * D, 4400 * R, { to: 5200 * R, gain: 0.035 });
+    noise(d, t, 0.08 * D, { freq: 6000 * R, q: 3, gain: 0.08 });
+  },
   empRing(pos) {                   // layered over the empowered round's shot: a faint ring off the round and a deeper thump under it
     if (!actx) return; const t = actx.currentTime, R = A.rate, D = 1 / R, d = out(pos, 0.8);
     tone(d, t + 0.005, 0.5 * D, 2380 * R, { to: 2050 * R, gain: 0.06 }); tone(d, t + 0.005, 0.32 * D, 3570 * R, { to: 3200 * R, gain: 0.03 });
@@ -4577,6 +4587,7 @@ function freezeMonster(m) {
   if (first) { sfx.freeze(m.headPos); popup('HEXED', PV.copy(m.headPos).setY(m.headPos.y + 0.3), PAL.haint, 0.8); }
 }
 function killMonster(m, dirFlat, o, at) {
+  if (m.spots) hideSpots(m);
   if (m.def.ai === 'note') {        // a note shot out of the air: a little burst of gold, nothing more
     m.dead = true; m.remove = true; const p = m.root.position;
     for (let i = 0; i < 14; i++) sparkFx.emit(p.x, p.y, p.z, rand(-1.5, 1.5), rand(-0.5, 2), rand(-1.5, 1.5), 1, 0.82, 0.4, rand(0.015, 0.03), rand(0.2, 0.45), 2, 2);
@@ -5772,6 +5783,70 @@ function clearTricks() {            // a run ends: nothing left lying about
   for (const d of Object.values(dials)) d.visible = false;
 }
 
+// ---------------------------------------------------------------- RAW HEAD'S WEAK SPOTS
+// As he charges, three spots light up on his skull, one after another. Shoot one while it's bright (its first half second)
+// and the charge breaks: he stumbles to a stop and has to work himself up again. Shot later (dull), a spot bursts and slows him.
+const SPOT = { at: [0, 0.2, 0.4], fresh: 0.5, r: 0.5, slow: 0.6,                     // r: hit radius, in head radii
+  offs: [[0, 0.55, 0.85], [-0.5, 0.1, 0.9], [0.5, 0.1, 0.9]] };                         // brow, left eye, right eye: right / up / forward, in head radii
+const spotTex = radialTex([[0, 'rgba(255,255,240,1)'], [0.22, 'rgba(255,226,150,0.95)'], [0.55, 'rgba(255,150,60,0.3)'], [1, 'rgba(255,120,40,0)']]);
+const SV1 = new THREE.Vector3(), SV2 = new THREE.Vector3();
+function rawSpotMeshes(m) {
+  if (!m.spotMeshes) m.spotMeshes = SPOT.offs.map(() => {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: spotTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, fog: false }));
+    sp.visible = false; sp.renderOrder = 24; scene.add(sp); return sp;
+  });
+  return m.spotMeshes;
+}
+function startSpots(m) { m.chargeSlow = 1; m.spots = SPOT.offs.map((o, i) => ({ o, at: SPOT.at[i], age: -1, alive: true, pos: new THREE.Vector3() })); }
+function hideSpots(m) { m.spots = null; if (m.spotMeshes) for (const sp of m.spotMeshes) sp.visible = false; }
+function updateRawSpots(m, dt) {
+  if (!m.spots) return;
+  if (m.state !== 'charge' || m.dead) { hideSpots(m); return; }
+  const ms = rawSpotMeshes(m), sy = Math.sin(m.yaw), cy = Math.cos(m.yaw), R = m.headR;
+  m.spots.forEach((sp, i) => {
+    const mesh = ms[i];
+    if (sp.age < 0 && m.st >= sp.at) { sp.age = 0; sp.lit = true; }
+    if (sp.age >= 0) sp.age += dt;
+    if (!sp.alive || sp.age < 0) { mesh.visible = false; return; }
+    const [x, y, z] = sp.o;
+    sp.pos.set(m.headPos.x + (cy * x + sy * z) * R, m.headPos.y + y * R, m.headPos.z + (-sy * x + cy * z) * R);
+    if (sp.lit) { sp.lit = false; sfx.spotOn(sp.pos); }
+    const fresh = sp.age <= SPOT.fresh;
+    mesh.position.copy(sp.pos); mesh.visible = true;
+    mesh.material.color.setHex(fresh ? 0xfff4d0 : 0xc8461e);
+    mesh.material.opacity = fresh ? 1 : 0.75;
+    mesh.scale.setScalar(R * (fresh ? 0.8 + 0.12 * Math.sin(m.t * 32) : 0.5));
+  });
+}
+function segHitSpot(a, b) {           // the nearest lit spot a bullet's path passes through
+  let best = null;
+  SV1.subVectors(b, a); const L2 = SV1.lengthSq(); if (L2 < 1e-9) return null;
+  for (const m of monsters) {
+    if (m.dead || !m.spots) continue;
+    for (const sp of m.spots) {
+      if (!sp.alive || sp.age < 0) continue;
+      const t = clamp(SV2.subVectors(sp.pos, a).dot(SV1) / L2, 0, 1);
+      if (SV2.copy(a).addScaledVector(SV1, t).distanceTo(sp.pos) <= SPOT.r * m.headR && (!best || t < best.s)) best = { m, sp, s: t };
+    }
+  }
+  return best;
+}
+function hitSpot(ws, b, p) {
+  const m = ws.m, sp = ws.sp, fresh = sp.age <= SPOT.fresh;
+  sp.alive = false;
+  for (let i = 0; i < 24; i++) sparkFx.emit(p.x, p.y, p.z, rand(-2.5, 2.5), rand(-0.5, 3), rand(-2.5, 2.5), 1, fresh ? 0.95 : 0.6, fresh ? 0.72 : 0.3, rand(0.015, 0.032), rand(0.2, 0.45), 5, 2);
+  damageMonster(m, b.dmg * CFG.headMult, p, b.vel, { head: true, impulse: b.impulse, shot: b.shot, emp: b.emp });   // it's his skull: a headshot
+  if (m.dead || m.state !== 'charge') return;            // dead, or that hit shot him apart
+  if (fresh) breakCharge(m, p);
+  else { m.chargeSlow = (m.chargeSlow || 1) * SPOT.slow; popup('SLOWED', PV.copy(p).setY(p.y + 0.3), PAL.whiskey, 0.45); sfx.clang(p); }
+}
+function breakCharge(m, p) {          // caught in time: he stumbles to a stop and has to work himself up again
+  hideSpots(m);
+  m.vel.multiplyScalar(0.35); m.setState('skid'); m.stagger = 1.2; m.backOff = true;     // then he backs off to start again
+  popup('CHARGE BROKEN!', PV.copy(m.headPos).setY(m.headPos.y + 0.5), PAL.sage, 1.05);
+  sfx.bones(p); sfx.clang(p); for (const h of handList) haptic(h, 0.55, 70);
+}
+
 // ---------------------------------------------------------------- THE CROSSROADS DRESSED: props to shoot for nickels, and the night around them
 // Breakable props (mixed reality and VR): models/props/<name>.glb. Scenery (VR and desktop only: in mixed reality your room is the
 // scenery): models/scenery/<name>.glb. Each model is scaled to the size below, stood on the floor and centred, and should face +Z;
@@ -6841,7 +6916,7 @@ function resetHands() {
   kitReset();
 }
 function clearArena() {
-  for (const m of monsters) { scene.remove(m.root); m.mat.dispose(); if (m.rig.sprite) m.rig.sprite.material.dispose(); if (m.rig.eyes) for (const e of m.rig.eyes) e.dispose(); } monsters.length = 0;
+  for (const m of monsters) { scene.remove(m.root); if (m.spotMeshes) for (const sp of m.spotMeshes) scene.remove(sp); m.mat.dispose(); if (m.rig.sprite) m.rig.sprite.material.dispose(); if (m.rig.eyes) for (const e of m.rig.eyes) e.dispose(); } monsters.length = 0;
   for (const g of thrownGuns) g.dispose(); thrownGuns.length = 0;
   for (const d of doves) scene.remove(d.root); doves.length = 0;
   for (const p of props) scene.remove(p.mesh); props.length = 0;
@@ -6913,7 +6988,7 @@ function startBoss(kind, delay) {
   game.spawnQueue = []; game.spawnTimer = 999; game.bossDue = { kind, at: kind === 'scratch' ? 7.0 : 2.4 + delay };
   if (kind === 'scratch') { tollBells(12); announce('MIDNIGHT', 'AT THE CROSSROADS', PAL.oxLight, 3.2); say('midnight', { force: true, delay: 1.2 }); }
   else if (game.clock % 60 === 0) tollBells(clockHour(game.clock));
-  else { announce(def.name, kind === 'rawhead' ? 'WHEN HE FALLS APART, SHOOT THE SKULL' : 'SHOOT HER BELLY WHEN SHE REARS UP', PAL.oxLight, 2.6); say(kind === 'rawhead' ? 'raw-head' : 'queen', { force: true, delay: 0.5 }); }
+  else { announce(def.name, kind === 'rawhead' ? 'SHOOT THE BRIGHT SPOTS TO BREAK HIS CHARGE' : 'SHOOT HER BELLY WHEN SHE REARS UP', PAL.oxLight, 2.6); say(kind === 'rawhead' ? 'raw-head' : 'queen', { force: true, delay: 0.5 }); }
   sfx.waveStart(); music.bpm = 124;
 }
 function spawnBoss() {
@@ -7070,7 +7145,7 @@ function updateMonsters(gdt) {
       }
     }
   }
-  for (let i = monsters.length - 1; i >= 0; i--) if (monsters[i].remove) { const m = monsters[i]; scene.remove(m.root); m.mat.dispose(); if (m.rig.sprite) m.rig.sprite.material.dispose(); if (m.rig.eyes) for (const e of m.rig.eyes) e.dispose(); monsters.splice(i, 1); }
+  for (let i = monsters.length - 1; i >= 0; i--) if (monsters[i].remove) { const m = monsters[i]; scene.remove(m.root); if (m.spotMeshes) for (const sp of m.spotMeshes) scene.remove(sp); m.mat.dispose(); if (m.rig.sprite) m.rig.sprite.material.dispose(); if (m.rig.eyes) for (const e of m.rig.eyes) e.dispose(); monsters.splice(i, 1); }
 }
 function updateHead() {
   camera.updateMatrixWorld();
