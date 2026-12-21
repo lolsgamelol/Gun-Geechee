@@ -5609,7 +5609,7 @@ function skillShot(m) {
   game.skills = (game.skills || 0) + 1; game.score += 150;
   const mj = stat.skillMojo() + (te('t_smoked') ? KIT.cigar : 0);
   if (mj > 0) game.meter = Math.min(stat.maxMeter(), game.meter + mj);
-  popup('SKILL SHOT', PV.copy(m.headPos).setY(m.headPos.y + 0.45), PAL.whiskey, 1.25); sfx.skillShot(m.headPos);
+  popup('SKILL SHOT', PV.copy(m.headPos).setY(m.headPos.y + 0.5), '#4fb6ff', 1.875); sfx.skillShot(m.headPos);   // big and blue
   say('skill-shot', { delay: 0.2 });
 }
 function freeSmoke() {              // CLARITY: the smoke comes to you
