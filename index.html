@@ -70,7 +70,7 @@
     <li><b>One night at the crossroads.</b> From nine o'clock to midnight, Buh Wolf, hellhounds, buzzards, razorbacks and worse come down the four roads, a wave every quarter hour. Live to midnight and Old Scratch himself comes to play. A pistol in each hand; hold the grips to keep hold of them.</li>
     <li><b>Let go to reload.</b> Relax your grip and the gun drops. Each hand gets a new gun at most every <b>4 seconds</b>: let go sooner and you wait, with that hand free for your tea or your lighter.</li>
     <li><b>Catch your reload.</b> A fresh gun is tossed at your hand. Squeeze the grip as the ring closes around your hand. Miss it and it turns up in your hand a second later.</li>
-    <li><b>Empowered round and skill shots.</b> The first round in every gun does double damage (its sight glows gold). Snap onto a foe the moment it shows, drop it fast with no misses, and it's a <b>SKILL SHOT</b>: it builds cigar.</li>
+    <li><b>Empowered round and skill shots.</b> The first round in every gun does double damage (its sight glows gold). Hit a foe within 0.3 s of your sights landing on it, don't miss after that, and kill it within 0.7 s: that's a <b>SKILL SHOT</b>, and it builds cigar.</li>
     <li><b>Gold means armour.</b> Buh Bear's barn door and the iron hog's plates soak up body shots until they break. Headshots and fire get past it; a thrown gun (once you've the card) tears it off.</li>
     <li><b>The deck.</b> Gates lead to GUN, LIGHTER or SWEET TEA cards. <b>Double edge</b> cards bless you and curse you; take a curse and its blessing is gone for good. They unlock <b>abilities</b> (throwing guns, the lighter, the jar) and then <b>techniques</b>.</li>
     <li><b>Ride the cage.</b> After each wave a birdcage elevator drops round you. The sides on your left and right are gates to two of <b>GUN</b>, <b>LIGHTER</b> or <b>SWEET TEA</b>: turn, shoot one, and ride down to the next wave. Clear it, then shoot 1 of 3 handbills of that kind. After wave 4 one gate leads to Raw Head, if you dare; after wave 6, to the juke joint, where headshots, thrown guns and perfect catches buy a hot plate, a song or a deal. The Boll Weevil Queen waits below wave 7 whichever gate you take.</li>
@@ -127,9 +127,8 @@ const CFG = {
   empMult: 2.0,       // the first round in every gun: EMPOWERED, double damage
   assistCone: 0.021,  // radians: a shot this close to a foe bends onto it (about 20 cm at 10 m)
   maxTravel: 50,      // metres a bullet carries (full damage all the way)
-  skillSight: 0.5,    // a SKILL SHOT: the foe in sight no longer than this before your first hit...
-  quickScope: 0.3,    // ...that hit fired within this long of your sights FIRST landing on it, and no misses since it showed
-  sightAngle: 0.6,    // radians off your gaze that still counts as in sight
+  quickScope: 0.3,    // a SKILL SHOT: your first hit lands within this long of your sights first landing on the foe...
+  skillKill: 0.7,     // ...no misses after that hit, and it's dead within this long of your sights landing on it
   skillMojo: 20,      // what a skill shot builds toward a cigar
   slowDuration: 6.0,  // seconds of bullet time per 100 meter
   btCooldown: 12.0,   // seconds after smoke time ends before you can trigger it again (the meter still charges)
@@ -247,7 +246,7 @@ const BLESS = [
   { id: 'g_cone',   cat: 'gun', name: 'TRUE AIM',          lines: ['BULLETS BEND ONTO FOES', 'A 50% WIDER CONE'] },
   { id: 'g_recall', cat: 'gun', name: 'QUICK TOSS',        lines: ['YOUR RELOADS FLY IN FASTER', '+50% SPEED'] },
   { id: 'g_cd',     cat: 'gun', name: 'OILED ACTION',      lines: ['SHORTER RELOAD COOLDOWN', 'A THIRD OFF'] },
-  { id: 'g_dmg',    cat: 'gun', name: 'HOT LOADS',         lines: ['EVERY BULLET HITS HARDER', '+100% BULLET DAMAGE'] },
+  { id: 'g_dmg',    cat: 'gun', name: 'HOT LOADS',         lines: ['ORDINARY ROUNDS HIT HARDER', '+100% (NOT THE EMPOWERED ROUND)'] },
   { id: 'g_catch',  cat: 'gun', name: 'SURE HANDS',        lines: ['CATCHES BUILD CIGARS', 'PERFECT +12 MOJO, GOOD +5'] },
   { id: 'l_long',   cat: 'lighter', name: 'SLOW BURN',     lines: ['SMOKE TIME LASTS LONGER', '+50%'] },
   { id: 'l_cap',    cat: 'lighter', name: 'CIGAR BOX',     lines: ['ROOM FOR ANOTHER CIGAR', '+1 CIGAR'] },
@@ -272,7 +271,7 @@ const CURSE = [                    // each one's id is its mirrored blessing's, 
   { id: 'g_cone_c',   cat: 'gun', name: 'CROSS-EYED',      line: 'A NARROWER AIM CONE' },
   { id: 'g_recall_c', cat: 'gun', name: 'LAZY TOSS',       line: 'YOUR RELOADS FLY IN SLOWER' },
   { id: 'g_cd_c',     cat: 'gun', name: 'RUSTY ACTION',    line: 'RELOAD COOLDOWN +50%' },
-  { id: 'g_dmg_c',    cat: 'gun', name: 'LIGHT LOADS',     line: 'HALF DAMAGE FROM EVERY BULLET' },
+  { id: 'g_dmg_c',    cat: 'gun', name: 'LIGHT LOADS',     line: 'HALF DAMAGE FROM ORDINARY ROUNDS' },
   { id: 'g_catch_c',  cat: 'gun', name: 'BUTTERFINGERS',   line: 'A DROPPED RELOAD HURTS YOU 5' },
   { id: 'l_long_c',   cat: 'lighter', name: 'QUICK BURN',  line: 'SMOKE TIME A THIRD SHORTER' },
   { id: 'l_cap_c',    cat: 'lighter', name: 'THIN CASE',   line: 'ONE CIGAR FEWER' },
@@ -371,7 +370,7 @@ const stat = {                     // everything the deck changes, worked out fr
   cigars: () => Math.max(1, 2 + bl('l_cap') - cu('l_cap_c')),
   maxMeter: () => KIT.cigar * stat.cigars(),
   teaCap: () => stat.maxHP() * KIT.teaCap * up2(bl('t_cap')) * up(0, cu('t_cap_c')),
-  dmgMult: () => up2(bl('g_dmg')) * up(0, cu('l_first_c')) * (cu('g_dmg_c') ? 0.5 : 1),                  // HOT LOADS / LIGHT LOADS, and the lighter's damage curse
+  dmgMult: emp => up2(emp ? 0 : bl('g_dmg')) * up(0, cu('l_first_c')) * (!emp && cu('g_dmg_c') ? 0.5 : 1),   // HOT LOADS / LIGHT LOADS (ordinary rounds only), and the lighter's damage curse
   empMult: () => CFG.empMult * up2(bl('g_first') + bl('l_first')) * (cu('g_first_c') ? 0.5 : 1),   // HEAVY FIRST ROUND / DUD ROUND
   ammoMult: () => up(bl('g_rounds'), cu('g_rounds_c')),
   rateMult: () => game.song === 'fast' ? 1.25 : 1,
@@ -2608,6 +2607,27 @@ function popup(text, pos, color, scale = 1) {     // stamped wood-type words in 
   outlinedText(c, text, 256, 96, color, PAL.ink, Math.max(8, sz * 0.13)); p.tex.needsUpdate = true;
   p.mesh.position.copy(pos); p.mesh.visible = true; p.t = 0; p.dur = 0.95; p.scale = scale;
 }
+const dmgPops = [], dmgQ = new Map(), DMG_J = new THREE.Vector3(); let dmgIdx = 0;
+for (let i = 0; i < 20; i++) { const p = canvasPlane(0.28, 0.14, 192, 96, 1006); p.mesh.visible = false; scene.add(p.mesh); dmgPops.push(Object.assign(p, { t: 0, big: 1 })); }
+function queueDmg(m, v, pos, o, armour) {        // gathered over a frame, then shown by flushDmg
+  if (!(v > 0) || !pos) return;
+  const q = dmgQ.get(m);
+  if (q) { q.v += v; q.head = q.head || !!o.head; q.emp = q.emp || !!o.emp; q.armour = q.armour && armour; }
+  else dmgQ.set(m, { v, head: !!o.head, emp: !!o.emp, armour, pos: pos.clone() });
+}
+function flushDmg() {
+  for (const [m, q] of dmgQ) {
+    const p = dmgPops[dmgIdx++ % dmgPops.length], c = p.ctx;
+    const txt = q.v >= 10 ? String(Math.round(q.v)) : String(Math.round(q.v * 10) / 10);
+    const col = q.armour ? PAL.silver : q.emp ? PAL.whiskey : q.head ? PAL.oxLight : PAL.cream;
+    c.clearRect(0, 0, 192, 96); c.textAlign = 'center'; c.textBaseline = 'middle';
+    const sz = fitFont(c, txt, 900, q.head || q.emp ? 82 : 66, 180);
+    outlinedText(c, txt, 96, 50, col, PAL.ink, Math.max(6, sz * 0.15)); p.tex.needsUpdate = true;
+    p.mesh.position.copy(q.pos).add(DMG_J.set(rand(-0.16, 0.16), 0.1, rand(-0.16, 0.16)));
+    p.mesh.visible = true; p.t = 0; p.big = q.head || q.emp ? 1.25 : 1;
+  }
+  dmgQ.clear();
+}
 function updateUI(dt, t) {
   if (hud.mesh.visible) { follow(hud.mesh, 1.2, -0.5, 4, dt, hudSnap); hudSnap = false; drawHUD(t); }
   if (bossBar.mesh.visible) { follow(bossBar.mesh, 2.2, 0.62, 3, dt, bossSnap); bossSnap = false; drawBossBar(); }
@@ -2619,6 +2639,14 @@ function updateUI(dt, t) {
   }
   if (panel.mesh.visible) { follow(panel.mesh, 1.6, 0.0, 2.5, dt, panelSnap); panelSnap = false; }
   if (coach.mesh.visible) { follow(coach.mesh, 1.7, 0.42, 2.5, dt, coachSnap); coachSnap = false; drawCoach(); }
+  for (const p of dmgPops) {                      // damage numbers: pop, rise, fade
+    if (!p.mesh.visible) continue;
+    p.t += dt; p.mesh.position.y += 0.9 * dt; p.mesh.quaternion.copy(head.quat);
+    const dist = p.mesh.position.distanceTo(head.pos);
+    p.mesh.scale.setScalar(p.big * (p.t < 0.08 ? 0.5 + 6 * p.t : 1) * clamp(dist / 2.2, 0.8, 3.4));
+    p.mat.opacity = 1 - Math.max(0, (p.t - 0.4) / 0.35);
+    if (p.t > 0.75) p.mesh.visible = false;
+  }
   for (const p of popups) {
     if (!p.mesh.visible) continue;
     p.t += dt; p.mesh.position.y += 0.4 * dt * Math.min(1, p.scale * 2); p.mesh.quaternion.copy(head.quat);
@@ -3700,6 +3728,13 @@ function creakAt(d, t, g = 0.3, len = 0.6) {    // old iron and wood under strai
   o.connect(bp); bp.connect(gg); gg.connect(d); o.start(t); o.stop(t + len + 0.15);
 }
 const SYN = {                      // the built-in sounds; each one steps aside when its ElevenLabs file is there (see sfx below)
+  skillShot(pos) {                 // a SKILL SHOT: the cylinder spins, a ricochet sings off, and a little bell run rings it in
+    if (!actx) return; const t = actx.currentTime, R = A.rate, D = 1 / R, d = out(pos, 1);
+    for (let i = 0; i < 6; i++) woodblock(d, t + i * 0.028 * D, (2300 + i * 120) * R, 0.1 + i * 0.012);
+    tone(d, t + 0.14 * D, 0.45 * D, 3600 * R, { to: 1200 * R, gain: 0.07 }); tone(d, t + 0.14 * D, 0.38 * D, 3660 * R, { to: 1260 * R, gain: 0.04 });
+    noise(d, t + 0.14 * D, 0.32 * D, { freq: 4600 * R, to: 1500 * R, q: 7, gain: 0.1 });
+    [1318.5, 1661.2, 1975.5, 2637].forEach((f, i) => { const s0 = t + (0.24 + i * 0.06) * D; tone(d, s0, (0.55 + i * 0.12) * D, f * R, { gain: 0.075 }); tone(d, s0, 0.3 * D, f * 2.76 * R, { gain: 0.022 }); });
+  },
   spotOn(pos) {                    // one of Raw Head's weak spots lights up
     if (!actx) return; const t = actx.currentTime, R = A.rate, D = 1 / R, d = out(pos, 0.9);
     tone(d, t, 0.16 * D, 2200 * R, { to: 3100 * R, gain: 0.09 }); tone(d, t + 0.02, 0.22 * D, 4400 * R, { to: 5200 * R, gain: 0.035 });
@@ -3884,7 +3919,7 @@ const SFX_DEFS = {        // name: [loudness (K-weighted, loudest 50 ms) at 1 m,
   'dry-fire': [0.05, 0], 'gun-throw': [0.07, 0], 'gun-incoming': [0.08, 0], 'slow-on': [0.24, 0], 'slow-off': [0.14, 0], 'mojo-ready': [0.11, 0],
   'denied': [0.05, 0], 'heartbeat': [0.16, 0], 'heal': [0.04, 0], 'portal': [0.8, 0], 'wave-start': [0.26, 0], 'wave-clear': [0.2, 0],
   'game-over': [0.28, 0], 'boon-pick': [0.13, 0], 'handbills': [0.05, 0], 'tin-target': [0.1, 0], 'cage-drop': [0.12, 0], 'gate-fold': [0.14, 0],
-  'cage-ride': [0.08, 0, 'loop'], 'cage-bell': [0.1, 0],
+  'cage-ride': [0.08, 0, 'loop'], 'cage-bell': [0.1, 0], 'skill-shot': [0.15, 1],
   // the night's new arrivals: buzzards, razorbacks, the painter, the three bosses, and the juke joint
   'buzzard-screech': [0.16, 1], 'hog-snort': [0.1, 1], 'hog-charge': [0.15, 1], 'painter-scream': [0.22, 1], 'bones-collapse': [0.15, 1],
   'queen-screech': [0.22, 1], 'burrow-rumble': [0.14, 1], 'ricochet': [0.1, 1], 'door-fall': [0.15, 1], 'bell-toll': [0.2, 1],
@@ -3972,6 +4007,7 @@ const SFXMAP = {                  // built-in sound -> ElevenLabs file (return t
   boon: () => F('boon-pick', null, 1),
   heal: () => { if (!SFXF.bufs.heal) return false; const t = actx.currentTime; if (t - lastHealSfx < 0.25) return true; lastHealSfx = t; return F('heal', null, 1); },
   ding: pos => F('tin-target', pos, 1, { jit: 0.05 }),
+  skillShot: pos => F('skill-shot', pos, 1),
   screech: pos => F('buzzard-screech', pos, 1, { jit: 0.06, world: true }),
   snort: pos => F('hog-snort', pos, 1, { jit: 0.06, world: true }),
   charge: pos => F('hog-charge', pos, 1, { jit: 0.05, world: true }),
@@ -4227,7 +4263,7 @@ const VLINES = {   // pri: who talks over whom · cool: seconds before that line
   'slow-blues':     { pri: 3, cool: 8 },
   'light-up':       { pri: 3, cool: 15 },       // a cigar's ready
   'drink-up':       { pri: 3, cool: 20 },       // low on soul, tea in the jar
-  'skill-shot':     { pri: 3, cool: 8 },        // a skill shot
+  'skill-shot':     { pri: 3, cool: 5 },        // a skill shot: woo-hoo!
   'empty':          { pri: 4, cool: 20 },
   'behind-you':     { pri: 4, cool: 7 },
   'careful':        { pri: 3, cool: 15 },
@@ -4473,7 +4509,7 @@ function damageMonster(m, dmg, point, dir, o) {
     else {
       const k = stat.armorMult(), a = dmg * k; m.armorHP -= a; m.armorFlash = 0.09; blocked(point);
       if (o.shot && o.shot.live && m.firstHitT == null) { m.firstHitT = now(); m.firstQuick = !!o.shot.quick; }
-      if (m.armorHP > 0) { rewardHit(o, a); return; }
+      if (m.armorHP > 0) { rewardHit(o, a); if (o.shot) queueDmg(m, a, point, o, true); return; }   // armour soaked it: a silver number
       dmg = -m.armorHP / k; breakArmor(m);                                  // what's left over goes through
     }
   }
@@ -4484,6 +4520,7 @@ function damageMonster(m, dmg, point, dir, o) {
   if (o.gold && def.boss) dmg = 20;                                  // a silver bullet stings a boss, it doesn't end him
   DP.copy(point); DD.set(dir.x, 0, dir.z); if (DD.lengthSq() > 1e-6) DD.normalize();
   const dealt = Math.min(dmg, m.hp);
+  if (o.shot) queueDmg(m, dmg, point, o, false);           // a damage number for every shot
   m.hp -= dmg; m.flash = 0.07;
   if (o.shot && o.shot.live && m.firstHitT == null) { m.firstHitT = now(); m.firstQuick = !!o.shot.quick; }    // for skill shots
   if (o.thrown && !o.item && ab('a_throw') && m.hp > 0) stunMonster(m, TRICK.stun);  // THROW GUN: stuns (and it broke the armour above)
@@ -4717,7 +4754,7 @@ function fire(h, g, t) {
   if (live) { g.ammo--; if (g.ammo === 0) g.emptyAt = t; if (g.emp) { g.emp = false; g.setLaser(); } }
   const silver = combat && emp && te('t_silver') && Math.random() < 0.1;   // SILVER BULLET
   const quick = combat && !!h.aimFoe && t - h.aimFoe.aimFirst <= CFG.quickScope;     // only in the first 0.3 s of your sights ever being on this foe
-  const mult = stat.dmgMult() * (emp ? stat.empMult() : 1) * (silver ? 3 : 1) * (quick && te('t_lightning') ? 1.5 : 1) * (combat && sweetTooth() ? 2 : 1);
+  const mult = stat.dmgMult(emp) * (emp ? stat.empMult() : 1) * (silver ? 3 : 1) * (quick && te('t_lightning') ? 1.5 : 1) * (combat && sweetTooth() ? 2 : 1);
   const d = g.def, shot = { hit: false, head: false, emp, quick, live: combat, t, left: d.pellets, landed: false };
   if (combat) {
     if (cu('t_leech_c')) spillTea(0.3);
@@ -5560,29 +5597,19 @@ function updateAimTrack(h, t) {
   }
   if (best !== h.aimFoe) { h.aimFoe = best; h.aimSince = t; if (best && best.aimFirst == null) best.aimFirst = t; }   // the first time either gun's sights land on it
 }
-function updateSight(dt, t) {
-  const cosA = Math.cos(CFG.sightAngle);
-  for (const m of monsters) {
-    if (m.dead) continue;
-    TEMP.subVectors(m.capB, head.pos); const d = TEMP.length();
-    const inView = d > 0.3 && TEMP.dot(head.fwd) / d > cosA;
-    if (inView) { if (!m.inSight) { m.inSight = true; m.seenAt = t; } m.outT = 0; }
-    else if (m.inSight) { m.outT = (m.outT || 0) + dt; if (m.outT > 0.25) m.inSight = false; }
-  }
-}
 function markMiss(shot) {           // every pellet of a shot ended without touching a foe: that's a miss
   if (!shot || !shot.live || shot.landed) return;
   if (--shot.left <= 0) game.lastMissT = shot.t;
 }
-function isSkillShot(m, o) {
-  return !!(o.shot && o.shot.live && !o.thrown && m.firstQuick && m.seenAt != null && m.firstHitT - m.seenAt <= CFG.skillSight
-    && now() - m.seenAt <= CFG.skillSight + 0.6 && game.lastMissT < m.seenAt);
+function isSkillShot(m, o) {        // sights on it -> hit it within 0.3 s -> no misses from then -> dead within 0.7 s of the sights landing
+  if (!o.shot || !o.shot.live || o.thrown || m.aimFirst == null || m.firstHitT == null) return false;
+  return m.firstHitT - m.aimFirst <= CFG.quickScope && now() - m.aimFirst <= CFG.skillKill && game.lastMissT < m.firstHitT;
 }
 function skillShot(m) {
   game.skills = (game.skills || 0) + 1; game.score += 150;
   const mj = stat.skillMojo() + (te('t_smoked') ? KIT.cigar : 0);
   if (mj > 0) game.meter = Math.min(stat.maxMeter(), game.meter + mj);
-  popup('SKILL SHOT', PV.copy(m.headPos).setY(m.headPos.y + 0.45), PAL.whiskey, 1.25); sfx.ding(m.headPos);
+  popup('SKILL SHOT', PV.copy(m.headPos).setY(m.headPos.y + 0.45), PAL.whiskey, 1.25); sfx.skillShot(m.headPos);
   say('skill-shot', { delay: 0.2 });
 }
 function freeSmoke() {              // CLARITY: the smoke comes to you
@@ -7266,12 +7293,11 @@ function loop() {
     A.rate = game.slow > 0 ? 0.6 : 1;
     const gdt = dt * game.timeScale; game.time += gdt;
     for (const h of handList) { updateHand(h, dt, t); updateAimTrack(h, t); }
-    if (game.state === 'wave') updateSight(dt, t);
     updateKit(dt, t);                  // the jar on your belt, the lighter, the cigar
     updateGame(dt, gdt, t);
     updateMonsters(gdt);
     updateWorld(gdt, dt, t);           // props, scenery fire, coins, debris, haints, the night's sounds
-    updateBullets(gdt); updateEmpFx(gdt);
+    updateBullets(gdt); updateEmpFx(gdt); flushDmg();
     updateThrown(gdt); updateAir(gdt); updateZones(gdt); updateFoeStatus(gdt); updateDials();
     if (game.mode === 'relax') updateTargets(dt, t);
     updateBeams(dt);
