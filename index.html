@@ -364,7 +364,7 @@ const game = {
   dealOffer: null, plates: 0, runTime: 0,
 };
 const lv = id => game.boons[id] || 0;
-const up2 = n => 2 ** n;           // damage and healing blessings: +100% a stack (their curses stay as they were)
+const up2 = n => 1 + n;            // damage and healing blessings: each stack adds +100% of the base (x2, x3, x4); their curses stay as they were
 const stat = {                     // everything the deck changes, worked out fresh each time it's asked
   maxHP: () => CFG.baseHP + (game.heavyMax || 0),
   cigars: () => Math.max(1, 2 + bl('l_cap') - cu('l_cap_c')),
@@ -3729,7 +3729,7 @@ function creakAt(d, t, g = 0.3, len = 0.6) {    // old iron and wood under strai
 }
 const SYN = {                      // the built-in sounds; each one steps aside when its ElevenLabs file is there (see sfx below)
   skillShot(pos) {                 // a SKILL SHOT: the cylinder spins, a ricochet sings off, and a little bell run rings it in
-    if (!actx) return; const t = actx.currentTime, R = A.rate, D = 1 / R, d = out(pos, 1);
+    if (!actx) return; const t = actx.currentTime, R = A.rate, D = 1 / R, d = out(null, 1.3);    // right at you, not out where the foe fell
     for (let i = 0; i < 6; i++) woodblock(d, t + i * 0.028 * D, (2300 + i * 120) * R, 0.1 + i * 0.012);
     tone(d, t + 0.14 * D, 0.45 * D, 3600 * R, { to: 1200 * R, gain: 0.07 }); tone(d, t + 0.14 * D, 0.38 * D, 3660 * R, { to: 1260 * R, gain: 0.04 });
     noise(d, t + 0.14 * D, 0.32 * D, { freq: 4600 * R, to: 1500 * R, q: 7, gain: 0.1 });
@@ -3919,7 +3919,7 @@ const SFX_DEFS = {        // name: [loudness (K-weighted, loudest 50 ms) at 1 m,
   'dry-fire': [0.05, 0], 'gun-throw': [0.07, 0], 'gun-incoming': [0.08, 0], 'slow-on': [0.24, 0], 'slow-off': [0.14, 0], 'mojo-ready': [0.11, 0],
   'denied': [0.05, 0], 'heartbeat': [0.16, 0], 'heal': [0.04, 0], 'portal': [0.8, 0], 'wave-start': [0.26, 0], 'wave-clear': [0.2, 0],
   'game-over': [0.28, 0], 'boon-pick': [0.13, 0], 'handbills': [0.05, 0], 'tin-target': [0.1, 0], 'cage-drop': [0.12, 0], 'gate-fold': [0.14, 0],
-  'cage-ride': [0.08, 0, 'loop'], 'cage-bell': [0.1, 0], 'skill-shot': [0.15, 1],
+  'cage-ride': [0.08, 0, 'loop'], 'cage-bell': [0.1, 0], 'skill-shot': [0.22, 1],
   // the night's new arrivals: buzzards, razorbacks, the painter, the three bosses, and the juke joint
   'buzzard-screech': [0.16, 1], 'hog-snort': [0.1, 1], 'hog-charge': [0.15, 1], 'painter-scream': [0.22, 1], 'bones-collapse': [0.15, 1],
   'queen-screech': [0.22, 1], 'burrow-rumble': [0.14, 1], 'ricochet': [0.1, 1], 'door-fall': [0.15, 1], 'bell-toll': [0.2, 1],
@@ -4007,7 +4007,7 @@ const SFXMAP = {                  // built-in sound -> ElevenLabs file (return t
   boon: () => F('boon-pick', null, 1),
   heal: () => { if (!SFXF.bufs.heal) return false; const t = actx.currentTime; if (t - lastHealSfx < 0.25) return true; lastHealSfx = t; return F('heal', null, 1); },
   ding: pos => F('tin-target', pos, 1, { jit: 0.05 }),
-  skillShot: pos => F('skill-shot', pos, 1),
+  skillShot: () => F('skill-shot', null, 1),            // a reward: it plays right at you, not out where the foe fell
   screech: pos => F('buzzard-screech', pos, 1, { jit: 0.06, world: true }),
   snort: pos => F('hog-snort', pos, 1, { jit: 0.06, world: true }),
   charge: pos => F('hog-charge', pos, 1, { jit: 0.05, world: true }),
