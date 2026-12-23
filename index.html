@@ -1326,7 +1326,7 @@ function buildNote() {
 // chest/neck/spine) carry the hit test; without them the model's own box is used. Anything missing falls back to the stand-in.
 const FOE_MODELS = {};
 const CLIP_WORDS = { run: /run|walk|gallop|trot|fly|flap|crawl|move/i, attack: /attack|bite|swipe|strike|claw|punch|slash|lunge/i,
-  death: /death|die|dying|dead/i, idle: /idle|stand|breath|wait/i, rear: /rear|roar|scream|taunt/i, hit: /hit|hurt|impact|react|flinch|damage/i };
+  death: /death|die|dying|dead/i, idle: /idle|stand|breath|wait/i, rear: /rear|roar|scream|taunt/i, charge: /charge/i, skid: /skid|brake/i, dodgeL: /dodge_?l/i, dodgeR: /dodge_?r/i, hit: /hit|hurt|impact|react|flinch|damage/i };
 const UPPER_BODY = /spine|chest|neck|head|clavicle|shoulder|arm|hand|wing/i;   // the bones a hit clip flinches, layered over whatever the legs are doing
 function standinSize(def) {        // how big the stand-in for this kind of foe is, at scale 1
   const r = buildRig(def, new THREE.MeshBasicMaterial(), EYE_MATS.amber); r.root.updateMatrixWorld(true);
@@ -1341,8 +1341,8 @@ function loadFoeModels() {
     loader.load(`models/${name}.glb`, gltf => {
       const sc = gltf.scene; sc.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(sc), size = box.getSize(new THREE.Vector3()), want = standinSize(def);
-      const fit = def.rig === 'humanoid' ? want.y / Math.max(1e-4, size.y) : Math.max(want.x, want.y, want.z) / Math.max(1e-4, size.x, size.y, size.z);
       const meta = (sc.userData && sc.userData.gunGeechee) || {};   // timings noted when Mixamo clips were merged in: where the blow lands, how fast the run covers ground
+      const fit = def.rig === 'humanoid' ? want.y / Math.max(1e-4, size.y) : Math.max(want.x, want.y, want.z) / Math.max(1e-4, meta.length || Math.max(size.x, size.y, size.z));   // length: snout to rump, where a model says (so a tail doesn't shrink it)
       let hitAdd = null; const hc = (gltf.animations || []).find(c => CLIP_WORDS.hit.test(c.name));
       if (hc) {                                                     // a hit clip becomes a flinch from the waist up, added on top of the run or the windup
         const up = hc.clone(); up.tracks = up.tracks.filter(t => /\.quaternion$/.test(t.name) && UPPER_BODY.test(t.name.split('.')[0]));
@@ -1375,6 +1375,7 @@ class MatGroup {                   // a model's own materials, made to flash, fr
 function makeModelRig(def) {
   const M = def.model && FOE_MODELS[def.model]; if (!M) return null;
   const root = new THREE.Group(), body = SkeletonUtils.clone(M.scene), c = M.box.getCenter(new THREE.Vector3());
+  if (M.meta && M.meta.center) { c.x = M.meta.center[0]; c.z = M.meta.center[1]; }   // where it stands, if a tail would throw the middle of its box off
   body.scale.multiplyScalar(M.fit); body.position.set(-c.x * M.fit, -M.box.min.y * M.fit, -c.z * M.fit); root.add(body);
   const mats = [], eyes = [];
   body.traverse(o => {
@@ -1401,7 +1402,7 @@ function makeModelRig(def) {
   }
   let hitAct = null;
   if (mixer && M.hitAdd) { hitAct = mixer.clipAction(M.hitAdd); hitAct.setLoop(THREE.LoopOnce, 1); hitAct.clampWhenFinished = false; }
-  const meta = M.meta || {}, runSpeed = (meta.run && meta.run.groundSpeed || 0) * M.fit;   // the run clip's own pace, in metres a second at scale 1
+  const meta = M.meta || {}, runSpeed = (meta.run && meta.run.groundSpeed || 0) * M.fit, chargeSpeed = (meta.charge && meta.charge.groundSpeed || 0) * M.fit;   // the run clip's own pace, in metres a second at scale 1
   let headB = null, hipB = null, chestB = null;
   body.traverse(o => {
     if (!o.isBone) return; const n = o.name.toLowerCase();
@@ -1414,13 +1415,13 @@ function makeModelRig(def) {
   if (headB) headB.add(head); else { head.position.set(0, H * (person ? 0.92 : 0.7), person ? 0 : L * 0.42); root.add(head); }
   if (hipB) hipB.add(a); else { a.position.set(0, H * (person ? 0.48 : 0.5), person ? 0 : -L * 0.25); root.add(a); }
   if (chestB) chestB.add(b); else { b.position.set(0, H * (person ? 0.72 : 0.55), person ? 0 : L * 0.22); root.add(b); }
-  return { type: 'model', root, body, mixer, actions, cur: null, head, a, b, face, eyes, baseY: 0, matGroup: new MatGroup(mats), meta, runSpeed, hitAct };
+  return { type: 'model', root, body, mixer, actions, cur: null, head, a, b, face, eyes, baseY: 0, matGroup: new MatGroup(mats), meta, runSpeed, chargeSpeed, hitAct };
 }
 function playClip(m, name, k) {      // play (or keep playing) one of a model's clips
   const r = m.rig; if (!r.mixer) return;
   const act = r.actions[name] || (name === 'rear' || name === 'windup' ? r.actions.attack : null) || (name === 'idle' ? r.actions.run : null) || (name === 'attack' ? r.actions.run : null);
   if (!act || r.cur === act) return;
-  const once = name === 'death' || (name === 'attack' && act === r.actions.attack);
+  const once = name === 'death' || name === 'skid' || name === 'dodgeL' || name === 'dodgeR' || (name === 'attack' && act === r.actions.attack);
   act.reset(); act.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity); act.clampWhenFinished = once;
   act.timeScale = once && name === 'attack' ? attackPace(m, act) : 1;
   if (r.cur) act.crossFadeFrom(r.cur, 0.15, false);
@@ -1687,6 +1688,16 @@ class Monster {
       r.torso.rotation.x = lerp(0.02, 0.6, e);
     }
   }
+  animCharge(dt, dist) {         // flat out: a model's own charge clip, its legs keeping up with the ground
+    const r = this.rig; if (!r.mixer || !r.actions.charge) { this.animRun(dt * 2.6, dist); return; }
+    playClip(this, 'charge'); if (r.chargeSpeed > 0) r.cur.timeScale = clamp(this.gspd / (r.chargeSpeed * this.root.scale.x), 0.6, 1.7);
+  }
+  animSkid(dt, k, dist) {        // digging in to stop
+    const r = this.rig; if (r.mixer && r.actions.skid) playClip(this, 'skid'); else this.animRun(dt * k, dist);
+  }
+  animDodge(dt, lean, dist) {    // slipping sideways out of your sights: lean + is to its own right
+    const r = this.rig, k = lean > 0 ? 'dodgeR' : 'dodgeL'; if (r.mixer && r.actions[k]) playClip(this, k); else this.animRun(dt * 1.6, dist);
+  }
   animPaw(t) {                   // the razorback scrapes the dirt before it charges
     const r = this.rig; if (r.mixer) { playClip(this, 'idle'); return; }
     r.body.rotation.x = 0.18; r.headG.rotation.x = 0.25;
@@ -1749,7 +1760,7 @@ const AI = {
     const p = m.root.position;
     if (m.state === 'dodge') {
       p.addScaledVector(m.vel, dt); m.vel.multiplyScalar(Math.exp(-6 * dt));
-      m.animRun(dt * 1.6, c.dist); if (m.rig.torso) m.rig.torso.rotation.z = m.lean * 0.35;
+      m.animDodge(dt, m.lean, c.dist); if (m.rig.torso) m.rig.torso.rotation.z = m.lean * 0.35;
       if (m.st > 0.3) { if (m.rig.torso) m.rig.torso.rotation.z = 0; m.setState('run'); }
       return;
     }
@@ -1835,14 +1846,14 @@ const AI = {
       case 'charge': {
         const sp = (m.def.boss ? 8 : 7.2) * Math.min(1, 0.3 + m.st * 3) * (m.chargeSlow || 1);     // Raw Head's spots slow him
         p.addScaledVector(m.vel, sp * dt); m.lock -= sp * dt;
-        m.animRun(dt * 2.6, c.dist);
+        m.animCharge(dt, c.dist);
         if (!m.hitDone && c.dist < (m.def.boss ? 0.9 : 0.6)) { m.hitDone = true; hurtPlayer(m); }   // still on its line: the tusks catch you
         if (m.lock <= 0 || m.stagger > 0) m.setState('skid');
         break;
       }
       case 'skid': {
         const k = Math.max(0, 1 - m.st / 0.6);
-        p.addScaledVector(m.vel, 4 * k * dt); m.animRun(dt * k, c.dist);
+        p.addScaledVector(m.vel, 4 * k * dt); m.animSkid(dt, k, c.dist);
         if (m.st > (m.stagger > 0 ? 1.0 : 0.7)) m.setState(m.def.boss ? 'approach' : 'run');
         break;
       }
@@ -3583,7 +3594,7 @@ function updateDoves(dt) {
 }
 
 // ---------------------------------------------------------------- audio (all synthesised, spatial): Delta blues on a 78
-let actx = null, master, lp, sfxBus, musicBus, musicIn, duckBus, voiceBus, noiseBuf, crackleBuf = null;
+let actx = null, master, lp, sfxBus, topBus, musicBus, musicIn, duckBus, voiceBus, noiseBuf, crackleBuf = null;
 const A = { rate: 1 };
 const GTR = [];                    // plucked-string samples (Karplus-Strong), rendered once at start-up
 function initAudio() {
@@ -3602,6 +3613,9 @@ function initAudio() {
   musicIn = hp; hp.connect(mid); mid.connect(top); top.connect(musicBus);
   duckBus = actx.createGain();       // the music dips while the narrator talks
   sfxBus.connect(lp); musicBus.connect(duckBus); duckBus.connect(lp); lp.connect(master); master.connect(comp); comp.connect(actx.destination);
+  // a way straight out for the few sounds that mustn't be squashed: the main mix is compressed 5:1, so turning one sound up there barely shows
+  topBus = actx.createGain(); const cap = actx.createDynamicsCompressor(); cap.threshold.value = -2; cap.knee.value = 0; cap.ratio.value = 20; cap.attack.value = 0.001; cap.release.value = 0.08;
+  topBus.connect(cap); cap.connect(actx.destination);
   // the narrator: an old radio announcer's EQ, and he skips the slow-blues muffle so you always hear him
   voiceBus = actx.createGain(); voiceBus.gain.value = 1.0;
   const vHp = actx.createBiquadFilter(); vHp.type = 'highpass'; vHp.frequency.value = 120;
@@ -3642,13 +3656,13 @@ function makeCrackle() {           // 78 rpm surface noise: thin hiss, ticks, th
   }
   return b;
 }
-function out(pos, vol = 1, roll = 0.8) {      // roll: how fast it fades with distance (far-off sounds, low)
+function out(pos, vol = 1, roll = 0.8, bus = sfxBus) {      // roll: how fast it fades with distance (far-off sounds, low)
   const g = actx.createGain(); g.gain.value = vol;
   if (pos) {
     const p = actx.createPanner(); p.panningModel = 'HRTF'; p.distanceModel = 'inverse'; p.refDistance = 1.0; p.maxDistance = 50; p.rolloffFactor = roll;
     if (p.positionX) { p.positionX.value = pos.x; p.positionY.value = pos.y; p.positionZ.value = pos.z; } else p.setPosition(pos.x, pos.y, pos.z);
-    g.connect(p); p.connect(sfxBus);
-  } else g.connect(sfxBus);
+    g.connect(p); p.connect(bus);
+  } else g.connect(bus);
   return g;
 }
 function tone(dest, t0, dur, freq, o = {}) {
@@ -3729,7 +3743,7 @@ function creakAt(d, t, g = 0.3, len = 0.6) {    // old iron and wood under strai
 }
 const SYN = {                      // the built-in sounds; each one steps aside when its ElevenLabs file is there (see sfx below)
   skillShot(pos) {                 // a SKILL SHOT: the cylinder spins, a ricochet sings off, and a little bell run rings it in
-    if (!actx) return; const t = actx.currentTime, R = A.rate, D = 1 / R, d = out(null, 1.3);    // right at you, not out where the foe fell
+    if (!actx) return; const t = actx.currentTime, R = A.rate, D = 1 / R, d = out(null, 1.95);   // right at you, not out where the foe fell
     for (let i = 0; i < 6; i++) woodblock(d, t + i * 0.028 * D, (2300 + i * 120) * R, 0.1 + i * 0.012);
     tone(d, t + 0.14 * D, 0.45 * D, 3600 * R, { to: 1200 * R, gain: 0.07 }); tone(d, t + 0.14 * D, 0.38 * D, 3660 * R, { to: 1260 * R, gain: 0.04 });
     noise(d, t + 0.14 * D, 0.32 * D, { freq: 4600 * R, to: 1500 * R, q: 7, gain: 0.1 });
@@ -3919,7 +3933,7 @@ const SFX_DEFS = {        // name: [loudness (K-weighted, loudest 50 ms) at 1 m,
   'dry-fire': [0.05, 0], 'gun-throw': [0.07, 0], 'gun-incoming': [0.08, 0], 'slow-on': [0.24, 0], 'slow-off': [0.14, 0], 'mojo-ready': [0.11, 0],
   'denied': [0.05, 0], 'heartbeat': [0.16, 0], 'heal': [0.04, 0], 'portal': [0.8, 0], 'wave-start': [0.26, 0], 'wave-clear': [0.2, 0],
   'game-over': [0.28, 0], 'boon-pick': [0.13, 0], 'handbills': [0.05, 0], 'tin-target': [0.1, 0], 'cage-drop': [0.12, 0], 'gate-fold': [0.14, 0],
-  'cage-ride': [0.08, 0, 'loop'], 'cage-bell': [0.1, 0], 'skill-shot': [0.22, 1],
+  'cage-ride': [0.08, 0, 'loop'], 'cage-bell': [0.1, 0], 'skill-shot': [0.338, 1],   // (this one skips the compressor: 1.5 times as loud, at the ear, as 0.22 was through it)
   // the night's new arrivals: buzzards, razorbacks, the painter, the three bosses, and the juke joint
   'buzzard-screech': [0.16, 1], 'hog-snort': [0.1, 1], 'hog-charge': [0.15, 1], 'painter-scream': [0.22, 1], 'bones-collapse': [0.15, 1],
   'queen-screech': [0.22, 1], 'burrow-rumble': [0.14, 1], 'ricochet': [0.1, 1], 'door-fall': [0.15, 1], 'bell-toll': [0.2, 1],
@@ -3945,8 +3959,8 @@ function F(name, pos, vol = 1, o = {}) {      // play an ElevenLabs effect; fals
   const b = list[i], t = actx.currentTime;
   const rate = (o.rate || 1) * (o.world ? A.rate : 1) * (o.jit ? 1 + (Math.random() * 2 - 1) * o.jit : 1);   // world sounds drag in slow blues
   const src = actx.createBufferSource(); src.buffer = b.buf; src.playbackRate.value = rate;
-  src.connect(out(pos, vol * b.gain, o.roll));
-  let when = t, off = 0;
+  src.connect(out(pos, vol * b.gain, o.roll, o.top ? topBus : sfxBus));
+  let when = t + (o.wait || 0), off = 0;
   if (o.at != null) { const lead = b.peakT / rate; if (o.at >= lead) when = t + (o.at - lead); else off = (lead - o.at) * rate; }   // its loudest moment lands o.at seconds from now
   src.start(when, off);
   return true;
@@ -4007,7 +4021,7 @@ const SFXMAP = {                  // built-in sound -> ElevenLabs file (return t
   boon: () => F('boon-pick', null, 1),
   heal: () => { if (!SFXF.bufs.heal) return false; const t = actx.currentTime; if (t - lastHealSfx < 0.25) return true; lastHealSfx = t; return F('heal', null, 1); },
   ding: pos => F('tin-target', pos, 1, { jit: 0.05 }),
-  skillShot: () => F('skill-shot', null, 1),            // a reward: it plays right at you, not out where the foe fell
+  skillShot: () => F('skill-shot', null, 1, { top: true, wait: 0.05 }),   // a reward: it plays right at you, past the compressor, a hair after the shot so that doesn't drown it
   screech: pos => F('buzzard-screech', pos, 1, { jit: 0.06, world: true }),
   snort: pos => F('hog-snort', pos, 1, { jit: 0.06, world: true }),
   charge: pos => F('hog-charge', pos, 1, { jit: 0.05, world: true }),
