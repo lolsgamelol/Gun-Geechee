@@ -3337,7 +3337,7 @@ function showCage() {               // the cage drops round you; the sides on yo
   const n = inHall() ? 0 : game.wave, sub = n === 4 ? 'RAW HEAD WAITS BEHIND ONE · OR WALK ON BY' : n === 6 ? 'THE JUKE JOINT, OR A CARD' : n + 1 === LAST_WAVE ? 'MIDNIGHT IS BELOW · TAKE A CARD FOR THE ROAD'
     : n && AREA1[n + 1] && AREA1[n + 1].boss === 'queen' ? 'THE QUEEN IS BELOW · NO WAY ROUND HER' : gates.length > 1 ? 'LEFT OR RIGHT · TURN AND SHOOT ONE' : sides[0] === LR.left ? 'ON YOUR LEFT · SHOOT IT' : 'ON YOUR RIGHT · SHOOT IT';
   announce('PICK A GATE', sub, PAL.cream, 2.6);
-  say('pick-a-gate', { chance: VO.run.cage++ < 2 ? 1 : 0.5, delay: 0.5, wait: 3 });
+  if (gates.length > 1) say('pick-a-gate', { chance: VO.run.cage++ < 2 ? 1 : 0.5, delay: 0.5, wait: 3 });
 }
 function updateCage(ch, dt, t) {
   const g = cage.group, kd = clamp(ch.t / 0.8, 0, 1);
@@ -4554,6 +4554,7 @@ function sortAudioFiles(listing) {
   for (const k in found) for (const n in found[k]) found[k][n].sort((a, b) => a.take - b.take);
   return { found, odd };
 }
+const MAX_TAKES = { sfx: 6, voice: 12 };
 async function* listedFiles(list, max) {
   let n = 0;
   for (const f of list) { if (n >= max) return; const b = await fetchAudio(f.url); if (b) { n++; yield b; } }
@@ -4573,7 +4574,7 @@ async function* probeFiles(dir, name, more) {
   if (!b) { S.misses++; return; }
   S.hits++; toFront(S.pre, pre); yield b;
   if (!more) return;
-  for (let v = 2; v <= 6; v++) {
+  for (let v = 2; v <= MAX_TAKES[dir]; v++) {
     let got = null;
     for (const t of (S.learned ? [...new Set([S.takes[0], TAKE_FORMS[0]])] : S.takes.slice())) {
       const c = await fetchAudio(url(pre + name + t(v))); if (c) { got = c; toFront(S.takes, t); S.learned = true; break; }
@@ -4582,26 +4583,30 @@ async function* probeFiles(dir, name, more) {
     yield got;
   }
 }
-async function loadSet(dir, names, prep, store, extras, find) {
-  let k = 0;
-  const worker = async () => {
+async function loadSet(dir, names, prep, store, extras, find) {      // one take of everything first, then all the other takes
+  const rest = []; let k = 0, j = 0;
+  const first = async () => {
     while (k < names.length) {
-      const name = names[k++]; let list = null;
-      for await (const b of find(dir, name, extras(name))) {
-        if (!list) { list = store.bufs[name] = [prep(b, name)]; store.loaded++; }
-        else { list.push(prep(b, name)); store.extra++; }
-        soundStatus();
-      }
-      if (!list) { if (!(dir === 'voice' ? VLINES[name] : SFX_DEFS[name] || {}).extra) store.missing.push(name); soundStatus(); }
+      const name = names[k++], it = find(dir, name, extras(name)), b = (await it.next()).value;
+      if (b) { store.bufs[name] = [prep(b, name)]; store.loaded++; rest.push([name, it]); }
+      else if (!(dir === 'voice' ? VLINES[name] : SFX_DEFS[name] || {}).extra) store.missing.push(name);
+      soundStatus();
     }
   };
-  await Promise.all([worker(), worker(), worker(), worker()]);
+  const others = async () => {
+    while (j < rest.length) {
+      const [name, it] = rest[j++];
+      for (let r; !(r = await it.next()).done;) { store.bufs[name].push(prep(r.value, name)); store.extra++; soundStatus(); }
+    }
+  };
+  await Promise.all([first(), first(), first(), first()]);
+  await Promise.all([others(), others(), others(), others()]);
   store.done = true; soundStatus();
 }
 async function loadSoundFiles() {
   const listing = await listAudioDirs(), sorted = listing && sortAudioFiles(listing);
   if (sorted) AUDIO_ODD = sorted.odd;
-  const find = sorted ? (dir, name, more) => listedFiles(sorted.found[dir][name] || [], more ? 6 : 1) : probeFiles;
+  const find = sorted ? (dir, name, more) => listedFiles(sorted.found[dir][name] || [], more ? MAX_TAKES[dir] : 1) : probeFiles;
   const lines = Object.keys(VLINES).sort((a, b) => (b === 'welcome') - (a === 'welcome'));   // the greeting first
   loadSet('voice', lines, prepVoice, VO, n => !!sorted || !VLINES[n].devil, find);      // the devil's lines are numbered: a -2 of his is another line, not another take
   loadSet('sfx', Object.keys(SFX_DEFS), prepSfx, SFXF, n => SFX_DEFS[n][1], find);
@@ -4685,25 +4690,26 @@ const VLINES = {   // pri: who talks over whom · cool: seconds before that line
   'good-choice':    { pri: 2, cool: 10, chance: 0.6 },
   'last-call':      { pri: 4, cool: 0 },
   'new-record':     { pri: 4, cool: 0 },
-  'gun-fu':         { pri: 3, cool: 2.5 },
+  'lets-go':        { pri: 3, cool: 2.5, extra: true },     // the countdown's last beat (without its recordings: 'gun-fu')
+  'gun-fu':         { pri: 3, cool: 8 },                    // a kill with a thrown gun
   'massacre':       { pri: 3, cool: 6 },
   'triple':         { pri: 3, cool: 4 },
   'double':         { pri: 2, cool: 4 },
   'cooking':        { pri: 2, cool: 25 },
-  'headshot':       { pri: 2, cool: 8, chance: 0.4 },
+  'headshot':       { pri: 2, cool: 11, chance: 0.4 },
   'shatter':        { pri: 2, cool: 10, chance: 0.6 },
   'silver':         { pri: 2, cool: 10, chance: 0.8 },
   'bonk':           { pri: 2, cool: 6, chance: 0.5 },
   'good-shot':      { pri: 1, cool: 8, chance: 0.25, filler: true },
   'nice':           { pri: 1, cool: 8, chance: 0.25, filler: true },
   'nice-catch':     { pri: 1, cool: 10, chance: 0.35, filler: true },
-  'perfect':        { pri: 2, cool: 10, chance: 0.4 },
+  'perfect':        { pri: 2, cool: 14, chance: 0.3 },
   'butterfingers':  { pri: 2, cool: 10, chance: 0.5 },
-  'slow-blues':     { pri: 3, cool: 8 },
+  'slow-blues':     { pri: 3, cool: 8, chance: 0.75 },
   'light-up':       { pri: 3, cool: 15 },       // a cigar's ready
   'drink-up':       { pri: 3, cool: 20 },       // low on soul, tea in the jar
   'skill-shot':     { pri: 3, cool: 5 },        // a skill shot: woo-hoo!
-  'empty':          { pri: 4, cool: 20 },
+  'empty':          { pri: 4, cool: 30 },
   'behind-you':     { pri: 4, cool: 7 },
   'careful':        { pri: 3, cool: 15 },
   'shake-it-off':   { pri: 2, cool: 15, chance: 0.3 },
@@ -4724,7 +4730,7 @@ const VLINES = {   // pri: who talks over whom · cool: seconds before that line
   'devil-beat':      { pri: 4, cool: 0 },
   'wrong-one':       { pri: 3, cool: 12 },
 };
-const VO = { bufs: {}, last: {}, cool: {}, cur: null, queue: null, lastEnd: -99, loaded: 0, extra: 0, missing: [], done: false,
+const VO = { bufs: {}, last: {}, said: {}, cool: {}, cur: null, queue: null, lastEnd: -99, loaded: 0, extra: 0, missing: [], done: false,
   welcomed: false, run: { mojo: 0, cage: 0 }, dry: 0, dryT: -99, log: [] };
 function say(id, o = {}) {
   if (!actx || !opts.narrator) return false;
@@ -4749,10 +4755,14 @@ function say(id, o = {}) {
   VO.cool[id] = t + L.cool;
   return true;
 }
+function pickTake(id, n) {          // every way he has of saying it once, in no set order, before any of them comes round again
+  const c = VO.said[id] || (VO.said[id] = []), lo0 = c.length ? Math.min(...c) : 0; while (c.length < n) c.push(lo0);      // takes still loading join in as they come
+  const lo = Math.min(...c), pool = []; for (let i = 0; i < n; i++) if (c[i] === lo && (n < 2 || i !== VO.last[id])) pool.push(i);
+  const i = pool.length ? pool[(Math.random() * pool.length) | 0] : (VO.last[id] + 1) % n;
+  c[i]++; return VO.last[id] = i;
+}
 function playLine(id, list, pri, when) {
-  let i = list.length > 1 ? (Math.random() * list.length) | 0 : 0;
-  if (list.length > 1 && i === VO.last[id]) i = (i + 1) % list.length;
-  VO.last[id] = i;
+  const i = pickTake(id, list.length);
   const b = list[i], src = actx.createBufferSource(), g = actx.createGain();
   src.buffer = b.buf; g.gain.value = b.gain; src.connect(g); g.connect(voiceBus); src.start(when);
   const end = when + b.buf.duration;
@@ -5244,7 +5254,7 @@ function fire(h, g, t) {
   haptic(h, emp || g.type === 'cannon' || g.type === 'shotgun' ? 1.0 : 0.45, emp ? 70 : g.type === 'smg' ? 25 : 45);
   if (silver) popup('SILVER BULLET', PV.copy(MZ).addScaledVector(h.dir, 0.6).setY(MZ.y + 0.15), PAL.silver, 0.5);
   g.redraw(t);
-  if (live && g.ammo === 0 && !game.hintEmpty && game.mode !== 'relax') { game.hintEmpty = true; announce('EMPTY? LET GO', 'RELEASE THE GRIP TO RELOAD', PAL.oxLight, 2.2); say('empty', { force: true }); }
+  if (live && g.ammo === 0 && !game.hintEmpty && game.mode !== 'relax') { game.hintEmpty = true; announce('EMPTY? LET GO', 'RELEASE THE GRIP TO RELOAD', PAL.oxLight, 2.2); if (game.runs < 2) say('empty', { force: true }); }      // he only tells you unasked on your first night; after that, when you keep clicking
 }
 function fireGold(origin, dir, shot) {     // hitscan: kills everything along the line
   goldO.copy(origin); goldDir.copy(dir);
@@ -9429,7 +9439,7 @@ function updateGame(dt, gdt, t) {
       while (game.introStep < 4 && game.stateT >= marks[game.introStep]) {
         const i = game.introStep++;
         announce(texts[i], '', i === 3 ? PAL.oxLight : PAL.whiskey, i === 3 ? 1.0 : 0.55);
-        if (i === 3) { sfx.waveStart(); say('gun-fu'); } else sfx.tick();
+        if (i === 3) { sfx.waveStart(); say(VO.bufs['lets-go'] ? 'lets-go' : 'gun-fu'); } else sfx.tick();
       }
       if (game.introStep >= 4 && game.stateT > 5.1) startWave(1);
       break;
@@ -9629,7 +9639,7 @@ window.GUNFU = { zone2: { ZONE2, HALL, HALL_L, Z2T, Z2FOES, Z2WAVES, Z2CAP, Z2, 
   hud, portals, selectables, thrownGuns, showCage, showBoons, pickChoice, freezeMonster, releaseGun, damageMonster, heal, addMeter, feet, meterRing,
   relax, targets, sign, coach, startRelax, gunModel: () => gunModel,
   audio: () => ({ actx, master, sfx, SYN, music, sound, gtr: GTR.length, crackle: !!crackleBuf, duckBus, voiceBus }), cage, CAGE, cageLight,
-  say, VO, VLINES, SFXF, SFX_DEFS, MTYPES, AREA1, waveConfig, startRun, startBoss, enterJuke, jukePick, juke, FOE_MODELS, spawnAt, killMonster, bossDown, igniteMonster, hitFlinch, playClip, attackPace, breakCharge, collapseRawHead, HELL, FIGHT, SUITS, MOODS, lanes, train, wagon, paintCoach, dome, RenderTarget: THREE.WebGLRenderTarget, trainOff, callTrain, openLane, strike, shockwave, flames, DV, DWORDS, DSETS, devilSay, devilTrick, setMood, stripArmor, sigil,
+  say, VO, VLINES, pickTake, dryNag, SFXF, SFX_DEFS, MTYPES, AREA1, waveConfig, startRun, startBoss, enterJuke, jukePick, juke, FOE_MODELS, spawnAt, killMonster, bossDown, igniteMonster, hitFlinch, playClip, attackPace, breakCharge, collapseRawHead, HELL, FIGHT, SUITS, MOODS, lanes, train, wagon, paintCoach, dome, RenderTarget: THREE.WebGLRenderTarget, trainOff, callTrain, openLane, strike, shockwave, flames, DV, DWORDS, DSETS, devilSay, devilTrick, setMood, stripArmor, sigil,
   endRun, clockText, SONGS, SPECIAL, jukeInfo: jukeCardInfo,
   kit: { KIT, tea, lighter, cigar, body, pourTea, takeTea, teaBack, takeLighter, lighterAway, lightCigar, deskKit, freeHand, smokeFx, deskToss, teaReady },
   deck: { BLESS, CURSE, ABIL, TECH, takeCard, dealCards, deckPools, deckOpen, bl, cu, ab, te, TRICK, airItems, zones, throwItem, stunMonster, skillShot, isSkillShot },
