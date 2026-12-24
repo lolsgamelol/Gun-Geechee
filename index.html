@@ -195,10 +195,10 @@ const LAST_WAVE = AREA1.length - 1;
 function waveConfig(n) {
   const w = AREA1[clamp(n, 1, LAST_WAVE)];
   const boss = n === 5 && game.nextBoss === 'rawhead' ? 'rawhead' : w.boss;
-  const song = game.song, late = n === 6 && game.nextBoss === 'rawhead';          // Raw Head took wave 5: meet Buh Bear now too
+  const song = game.song, faces = boss ? [] : newFaces(n), late = faces.length > (w.intro ? 1 : 0), names = faces.map(k => HV_MET[k]).join(', ').replace(/, ([^,]*)$/, ' AND $1');          // a quiet place, or Raw Head, took somebody's wave: meet them now too
   const burst = n >= 5 ? Math.min(0.4, 0.1 + (n - 5) * 0.05) : 0;
   return {
-    boss, dirs: boss ? [0, 1, 2, 3] : w.roads, msg: late ? 'BUH BEAR AND BUH FOX' : w.msg || '', intro: boss ? null : late ? ['brute', 'fox'] : w.intro, mix: w.mix || {},
+    boss, dirs: boss ? [0, 1, 2, 3] : w.roads, msg: !late ? w.msg || '' : w.intro ? names : `${names}  ·  ${w.msg}`, intro: boss || !faces.length ? null : faces, mix: w.mix || {},
     count: boss ? 0 : Math.round(w.count * (song === 'slowdrag' ? 0.8 : 1)),
     interval: boss ? 1 : (1 + burst) / w.rate,                       // bursts come in pairs, so the gaps stretch to keep the rate
     speed: (1.3 + (n - 1) * 0.11) * (song === 'fast' ? 1.15 : 1),
@@ -361,7 +361,7 @@ const game = {
   // the night: what time it is, what you're owed, what you've spent
   clock: CLOCK.start, nickels: 0, rewards: [], nextBoss: null, toJuke: false, deal: null, song: null, charmUsed: false,
   boss: null, won: false, runStart: 0, runs: 0, nextNote: 0, alphas: [], tolls: 0, tollT: 0, bossDue: null, preBoon: null,
-  dealOffer: null, plates: 0, runTime: 0,
+  dealOffer: null, plates: 0, runTime: 0, havens: [], met: {}, bought: { gun: 0, lighter: 0, tea: 0 }, stops: 0,
 };
 const lv = id => game.boons[id] || 0;
 const up2 = n => 1 + n;            // damage and healing blessings: each stack adds +100% of the base (x2, x3, x4); their curses stay as they were
@@ -391,7 +391,7 @@ const head = { pos: new THREE.Vector3(0, 1.6, 0), quat: new THREE.Quaternion(), 
   up: new THREE.Vector3(0, 1, 0), fwdFlat: new THREE.Vector3(0, 0, -1), rightFlat: new THREE.Vector3(1, 0, 0) };
 let isDesktop = false, paused = false, xrMode = null;
 let stepBudget = 2, tinkBudget = 2, lastHealSfx = 0;
-const choosing = () => game.state === 'boon' || game.state === 'cage' || game.state === 'juke';
+const choosing = () => game.state === 'boon' || game.state === 'cage' || game.state === 'juke' || game.state === 'haven';
 const btUsable = () => game.slow <= 0 && game.btCool <= 0 && game.meter >= 100;
 const feet = new THREE.Vector3(); let feetInit = false;      // your feet on the floor (smoothed): the bullet-time ring sits here
 const reloadsOn = () => game.state === 'intro' || game.state === 'wave' || game.state === 'cleared' || game.state === 'relax' || choosing();
@@ -476,12 +476,12 @@ const NIGHT = 0x151926;
   // telegraph poles down the front road, wires sagging between them
   const poleMat = new THREE.MeshLambertMaterial({ color: 0x17110c });
   const poleGeo = new THREE.CylinderGeometry(0.07, 0.09, 5.6, 6), armGeo = new THREE.BoxGeometry(1.15, 0.08, 0.08);
-  const tops = [];
+  const tops = [], poles = new THREE.Group(); backdrop.add(poles); backdrop.userData.poles = poles;
   for (let i = 0; i < 6; i++) {
     const z = -6.5 - i * 6.2, xo = 2.9 + Math.sin(i * 1.7) * 0.12, lean = Math.sin(i * 2.3) * 0.04;
     const pole = new THREE.Mesh(poleGeo, poleMat); pole.position.set(xo, 2.8, z); pole.rotation.z = lean;
     const arm = new THREE.Mesh(armGeo, poleMat); arm.position.set(xo - lean * 2.5, 5.05, z);
-    backdrop.add(pole, arm); tops.push([xo - lean * 2.5, 5.12, z]);
+    poles.add(pole, arm); tops.push([xo - lean * 2.5, 5.12, z]);
   }
   const wireMat = new THREE.LineBasicMaterial({ color: 0x0b0b0e });
   for (const off of [-0.45, 0.45]) {
@@ -491,7 +491,7 @@ const NIGHT = 0x151926;
       for (let k = 0; k < 10; k++) { const u = k / 10; pts.push(new THREE.Vector3(a[0] + off + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u - Math.sin(u * Math.PI) * 0.35, a[2] + (b[2] - a[2]) * u)); }
     }
     const last = tops[tops.length - 1]; pts.push(new THREE.Vector3(last[0] + off, last[1], last[2]));
-    backdrop.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), wireMat));
+    poles.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), wireMat));
   }
 }
 function setBackdrop(on) {
@@ -2805,7 +2805,7 @@ function drawHUD(t) {
   const healN = game.healT > 0 ? Math.round(game.healAcc) : 0;
   const sig = deckSig();
   const teaF = clamp(game.tea / stat.teaCap(), 0, 1), teaN = game.teaT > 0 ? Math.round(game.teaAcc) : 0, nC = Math.round(maxM / KIT.cigar);
-  const key = `${Math.round(teaF * 60)}|${teaN}|${Math.round(game.meter / 4)}|${Math.round(game.slow * 3)}|${Math.ceil(game.hp)}|${maxHP}|${game.wave}|${game.score}|${game.combo > 1 ? game.combo : 0}|${Math.floor(game.meter)}|${maxM}|${blink}|${game.slow > 0 ? 1 : 0}|${game.pending}|${sig}|${healN}|${low}|${cool}|${game.clock}|${game.nickels}|${game.deal}`;
+  const key = `${Math.round(teaF * 60)}|${teaN}|${Math.round(game.meter / 4)}|${Math.round(game.slow * 3)}|${Math.ceil(game.hp)}|${maxHP}|${game.wave}|${game.score}|${game.combo > 1 ? game.combo : 0}|${Math.floor(game.meter)}|${maxM}|${blink}|${game.slow > 0 ? 1 : 0}|${game.pending}|${sig}|${healN}|${low}|${cool}|${game.clock}|${game.nickels}|${game.deal}|${hvHere() ? 1 : 0}`;
   if (key === hudKey) return; hudKey = key;
   const c = hud.ctx, W = 1024, H = 288;
   c.clearRect(0, 0, W, H);
@@ -2831,7 +2831,7 @@ function drawHUD(t) {
   for (let i = 0; i < nC; i++) drawCigarIcon(c, mx + i * (cw + cgap), 72, cw, 38, clamp(game.meter / KIT.cigar - i, 0, 1), ready && i === 0 && blink, cool > 0);
   if (game.slow > 0) { const bf = clamp(game.slow / (game.slowTotal || CFG.slowDuration), 0, 1); c.fillStyle = '#ff8a2a'; c.fillRect(mx, 116, mw * bf, 4); }
   // row 2
-  c.textAlign = 'left'; c.font = fd(30); c.fillStyle = 'rgba(244,234,210,0.88)'; c.fillText('WAVE ' + Math.max(1, game.wave), 44, 164);
+  c.textAlign = 'left'; c.font = fd(30); c.fillStyle = 'rgba(244,234,210,0.88)'; c.fillText(hvHere() ? 'REST A SPELL' : 'WAVE ' + Math.max(1, game.wave), 44, 164);
   if (game.combo > 1) { c.textAlign = 'center'; c.font = fd(36); pressText(c, 'COMBO x' + game.combo, 512, 160, PAL.oxLight, 'rgba(20,15,11,0.9)', 3); }
   c.textAlign = 'right'; c.font = ft(30);
   if (game.slow > 0) { c.fillStyle = PAL.cream; c.fillText('SMOKE TIME', 980, 160); }
@@ -2844,7 +2844,7 @@ function drawHUD(t) {
   if (tags.length) drawTags(c, tags, 44, 240, game.pending ? 530 : 936, 28);
   else { c.textAlign = 'left'; c.font = ft(26); c.fillStyle = 'rgba(244,234,210,0.4)'; c.fillText('NO CARDS YET', 44, 240); }
   if (game.pending) {
-    const pc = CATS[game.pending], txt = game.pending === 'relic' ? 'A RELIC IF HE FALLS' : `${pc.name} CARD ON CLEAR`;
+    const pc = CATS[game.pending], txt = game.pending === 'relic' ? 'A RELIC IF HE FALLS' : hvHere() ? `${pc.name} CARD WHEN YOU GO` : `${pc.name} CARD ON CLEAR`;
     c.textAlign = 'right'; c.font = ft(28); c.fillStyle = pc.color; c.fillText(txt, 980, 240);
     drawIcon(c, game.pending, 980 - c.measureText(txt).width - 30, 240, 40, pc.color);
   }
@@ -3178,10 +3178,10 @@ function drawCard(it) {            // boon handbill, Hatch Show Print style
 // ---- the deck: what's on offer behind a gate, dealing three, taking one
 function abCount(cat) { return ABIL.filter(a => a.cat === cat && ab(a.id)).length; }
 function deckPools(cat) {
-  const n = (game.deCount && game.deCount[cat]) || 0, have = abCount(cat);
+  const n = (game.deCount && game.deCount[cat]) || 0, have = abCount(cat), dealt = have - ((game.bought && game.bought[cat]) || 0);        // (the ones a merchant sold you don't use up a double edge card)
   return {
     de: BLESS.filter(b => b.cat === cat && bl(b.id) < DECK.maxStack && !cu(b.id + '_c')),
-    abs: have < n ? ABIL.filter(a => a.cat === cat && !ab(a.id)) : [],                  // one ability per double edge card of this kind
+    abs: dealt < n ? ABIL.filter(a => a.cat === cat && !ab(a.id)) : [],                  // one ability per double edge card of this kind
     tes: n >= 1 && have >= 1 ? TECH.filter(t => t.cat === cat && !te(t.id)) : [],       // once you've one of each
   };
 }
@@ -3376,6 +3376,7 @@ function applyBoon(b) {
 function pickChoice(it) {
   const ch = game.choice; if (!ch || ch.picked || ch.t < ch.armAt) return;
   if (ch.kind === 'juke') { if (!ch.leaving) jukePick(ch, it); return; }
+  if (ch.kind === 'haven') { if (!ch.leaving) havenPick(ch, it); return; }
   ch.picked = it; ch.pickT = 0; it.picked = true;
   selectables.length = 0; for (const h of handList) { h.hoverItem = null; haptic(h, 0.6, 80); }
   title.mesh.visible = false;
@@ -3399,6 +3400,7 @@ function pickChoice(it) {
 function updateChoice(dt, t) {
   const ch = game.choice; if (!ch) return;
   if (ch.kind === 'juke') { updateJuke(ch, dt, t); return; }
+  if (ch.kind === 'haven') { updateHaven(ch, dt, t); return; }
   ch.t += dt;
   const armed = ch.t >= ch.armAt && !ch.picked;
   for (const it of ch.items) {
@@ -3441,6 +3443,7 @@ function afterReward() {           // every boon you're owed, one handbill at a 
   if (game.rewards.length) showBoons(game.rewards.shift()); else nextStop();
 }
 function afterRide() {             // the cage has gone: what's down here?
+  if (!game.toJuke && !game.preBoon && havenDue(game.wave + 1)) { enterHaven(game.wave + 1); return; }
   if (game.toJuke) { game.toJuke = false; enterJuke(); return; }
   if (game.preBoon) { const c = game.preBoon; game.preBoon = null; showBoons(c, () => startWave(game.wave + 1)); return; }
   startWave(game.wave + 1);
@@ -4519,7 +4522,7 @@ async function* probeFiles(dir, name, more) {
   const S = probe[dir], url = s => `audio/${dir}/${encodeURIComponent(s)}.mp3`;
   let pre = null, b = null;
   for (const nm of [name, ...(dir === 'sfx' && SFX_ALIAS_OF[name] || [])]) {     // and the other name it might have
-    for (const p of (S.hits || S.misses < 6 ? S.pre.slice() : [''])) { b = await fetchAudio(url(p + nm)); if (b) { pre = p; name = nm; break; } }
+    for (const p of (dir === 'voice' && VLINES[name] && VLINES[name].extra ? [''] : S.hits || S.misses < 6 ? S.pre.slice() : [''])) { b = await fetchAudio(url(p + nm)); if (b) { pre = p; name = nm; break; } }
     if (b) break;
   }
   if (!b) { S.misses++; return; }
@@ -4544,7 +4547,7 @@ async function loadSet(dir, names, prep, store, extras, find) {
         else { list.push(prep(b, name)); store.extra++; }
         soundStatus();
       }
-      if (!list) { store.missing.push(name); soundStatus(); }
+      if (!list) { if (!(dir === 'voice' && VLINES[name].extra)) store.missing.push(name); soundStatus(); }
     }
   };
   await Promise.all([worker(), worker(), worker(), worker()]);
@@ -4560,7 +4563,7 @@ async function loadSoundFiles() {
 }
 function soundStatus() {
   const el = $('sndStatus'); if (!el) return;
-  const nS = Object.keys(SFX_DEFS).length, nV = Object.keys(VLINES).length;
+  const nS = Object.keys(SFX_DEFS).length, nV = Object.keys(VLINES).filter(k => !VLINES[k].extra || VO.bufs[k]).length;
   if (!SFXF.done || !VO.done) { el.textContent = `Loading sounds… ${SFXF.loaded}/${nS} effects, ${VO.loaded}/${nV} voice lines`; return; }
   const odd = AUDIO_ODD.length ? ` Didn't recognise: ${AUDIO_ODD.slice(0, 3).join(', ')}${AUDIO_ODD.length > 3 ? ` and ${AUDIO_ODD.length - 3} more` : ''}.` : '';
   if (!SFXF.loaded && !VO.loaded) { el.textContent = 'No ElevenLabs files in audio/sfx or audio/voice yet: playing the built-in sounds.' + odd; return; }
@@ -4750,6 +4753,7 @@ const TRACKS = {                    // target = loudness each take is matched to
   encounter: { urls: ['audio/encounter.mp3', 'music.mp3'], target: 0.22, xf: 1.5 },
   elevator:  { urls: ['audio/elevator.mp3'], target: 0.18, xf: 2.0 },
   reward:    { urls: ['audio/reward.mp3'], target: 0.12, xf: 0, seamless: true },   // generated as a seamless loop
+  solace:    { urls: ['audio/solace.mp3'], target: 0.16, xf: 2.5 },                    // optional: the two quiet places' own tune
   juke:      { urls: ['audio/juke.mp3'], target: 0.2, xf: 2.0 },                      // optional: the juke joint's own record
 };
 const sound = { bufs: {}, info: {}, voices: [], key: null, resume: {}, lastT: 0, loading: false };
@@ -4782,6 +4786,7 @@ function wantTrack() {
   if (s === 'boon' || (s === 'cleared' && game.stateT > (game.finale || 0.9))) return 'reward';
   if (s === 'cage') return 'elevator';
   if (s === 'juke') return sound.bufs.juke ? 'juke' : 'reward';
+  if (s === 'haven') return sound.bufs.solace ? 'solace' : 'reward';
   return 'encounter';               // intro, waves, the first beat of a clear, the run-in from relax
 }
 function startVoice(name) {
@@ -5507,7 +5512,7 @@ function updateHand(h, dt, t) {
     if (g.flashT > 0) { g.flashT -= dt; if (g.flashT <= 0) g.flash.visible = false; }
     g.laser.visible = opts.laser;
     g.redraw(t);
-    if (game.state === 'intro' || game.state === 'wave' || game.state === 'cleared' || game.state === 'relax' || ch) {
+    if (game.state === 'intro' || game.state === 'wave' || game.state === 'cleared' || game.state === 'relax' || (ch && !haven.H)) {        // (not in a quiet place)
       if (g.ammo > 0 && ((g.def.auto && h.trigger) || h.triggerDown) && t - g.lastShot >= g.def.interval / stat.rateMult()) fire(h, g, t);
       else if (g.ammo <= 0 && h.triggerDown) { sfx.dry(h.pos); haptic(h, 0.15, 15); dryNag(); }
     }
@@ -7220,17 +7225,18 @@ function ambLoop(name, pos) {
 }
 function updateAmbience(dt, t) {
   if (!actx || !SFXF.done) return;
-  const on = scn.built && backdrop.visible && game.state !== 'menu';     // out in the night, not inside the cage shaft
+  const on = (scn.built && backdrop.visible || (haven.H && !cage.hidPortals)) && game.state !== 'menu';     // out in the night, not inside the cage shaft
+  const fireAt = haven.H ? haven.H.fire && haven.H.g.localToWorld(wC.copy(haven.H.fire.at)) : scn.fire && scn.fire.at;
   amb.vol = damp(amb.vol, on ? 1 : 0, on ? 0.7 : 3, dt);
   for (const name of ['amb-night', 'amb-wind', 'amb-fire']) {
     const fire = name === 'amb-fire';
-    if (!amb.loops[name] && SFXF.bufs[name] && (!fire || scn.fire)) amb.loops[name] = ambLoop(name, fire ? scn.fire.at : null);
+    if (!amb.loops[name] && SFXF.bufs[name] && (!fire || fireAt)) amb.loops[name] = ambLoop(name, fire ? fireAt : null);
     const L = amb.loops[name]; if (!L) continue;
-    let v = amb.vol * L.base * (fire && !scn.fire ? 0 : 1);
+    let v = amb.vol * L.base * (fire && !fireAt ? 0 : 1);
     if (name === 'amb-wind') v *= 0.5 + 0.5 * Math.max(0, Math.sin(t * 0.13) * Math.sin(t * 0.071 + 1));   // it gusts and drops
     L.g.gain.setTargetAtTime(v, actx.currentTime, 0.3);
   }
-  if (amb.vol < 0.6) return;
+  if (amb.vol < 0.6 || haven.H) return;               // crickets and a fire, there, and nothing else
   const quiet = game.state !== 'wave';
   for (const k of Object.keys(amb.t)) {
     if ((amb.t[k] -= dt) > 0) continue;
@@ -7246,7 +7252,7 @@ function updateAmbience(dt, t) {
 
 // ---- every frame
 function updateWorld(gdt, dt, t) {
-  const show = (brk.on || (vrWorld() && game.state !== 'menu')) && !cage.hidPortals;
+  const show = (brk.on || (vrWorld() && game.state !== 'menu')) && !cage.hidPortals && !haven.H;
   brk.root.visible = show;
   if (show && !brk.frozen) {
     const caged = cage.group.visible ? cage.group.position : null;
@@ -7264,7 +7270,7 @@ function updateWorld(gdt, dt, t) {
   }
   updateDebris(gdt); updateCoins(gdt, dt); updateHaints(gdt, dt, t);
   // the fire in the barrel, and the sprites that should vanish with the backdrop
-  const night = scn.built && backdrop.visible;
+  const night = scn.built && backdrop.visible && !haven.H;
   for (const m of scn.meshes) if (m.isSprite) m.visible = night;
   if (scn.fire) {
     const F0 = scn.fire, a = F0.at;
@@ -7272,6 +7278,7 @@ function updateWorld(gdt, dt, t) {
     F0.sprites.forEach((s, i) => { const k = 0.8 + 0.25 * Math.sin(t * (7 + i * 2.3) + i * 2); s.position.set(a.x + Math.sin(t * 3 + i * 2) * 0.05, a.y + 0.1 + i * 0.05 + 0.05 * k, a.z + Math.cos(t * 2.4 + i) * 0.05); s.scale.set(0.32 * k - i * 0.05, 0.55 * k - i * 0.08, 1); });
     if (night && gdt > 0 && (F0.ember -= gdt) <= 0) { F0.ember = rand(0.04, 0.12); sparkFx.emit(a.x + rand(-0.15, 0.15), a.y + 0.15, a.z + rand(-0.15, 0.15), rand(-0.2, 0.2), rand(0.6, 1.4), rand(-0.2, 0.2), 1, rand(0.4, 0.7), 0.15, rand(0.012, 0.025), rand(0.8, 1.6), -0.6, 0.6); }
   }
+  updateHavenScene(dt, t);
   updateAmbience(dt, t);
 }
 
@@ -7293,6 +7300,7 @@ function worldCalibrate() {               // the crossroads is laid out round yo
     } catch (e) { /* compiles on first use instead */ }
     for (const m of tmp) scene.remove(m);
     coinMesh.count = 0; debMeshes.forEach(m => m.count = 0);
+    try { havenReady(); } catch (e) { /* made when you get there instead */ }
   }
 }
 function worldClear() {                   // off the field: no props, no haints, no nickels in the air
@@ -7302,7 +7310,8 @@ function worldClear() {                   // off the field: no props, no haints,
   coins.length = 0; coinMesh.count = 0; debris.length = 0;
 }
 function worldEndRun() { brk.frozen = true; for (const h of haints.slice()) dispelHaint(h, false); pocketCoins(); }
-function worldBehindWalls() {             // the cage's walls are up: put out the next wave's props unseen
+function worldBehindWalls() {             // the cage's walls are up: put out the next wave's props unseen, or take the crossroads away altogether
+  const hv = game.toJuke || game.preBoon ? null : havenDue(game.wave + 1); if (hv) { for (const h of haints.slice()) dispelHaint(h, false); havenRaise(hv); return; } if (haven.H) havenLower();
   if (brk.on && !brk.frozen && brk.wave !== game.wave + 1) refreshProps(game.wave + 1, false);
   for (const h of haints.slice()) dispelHaint(h, false);
 }
@@ -7323,6 +7332,555 @@ function loadWorldModels() {
   }, undefined, () => { /* not there: the stand-in it is */ });
   for (const k of Object.keys(PROP_DEFS)) one('props', 'props', k);
   for (const k of Object.keys(SCENE_DEFS)) one('scene', 'scenery', k);
+}
+
+// ---------------------------------------------------------------- SOLACE: the shapes. Whittled stand-ins for the two merchants (drop in
+// models/rabbit.glb and models/cooter.glb and they step aside), what's on the table, the quilts, the swept ground, the lightning bugs
+function hBake(parts, seed = 1, jit = 0.07) {      // like wBake, but smoother: soft light from above, a little grain, for things you look at close to
+  const R = rng(seed), pos = [], nor = [], col = [], c = new THREE.Color(), m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), s = new THREE.Vector3();
+  for (const pt of parts) {
+    const g = pt.geo.index ? pt.geo.toNonIndexed() : pt.geo.clone(); if (!g.attributes.normal) g.computeVertexNormals();
+    m.compose(v.fromArray(pt.p), q.setFromEuler(e.set(pt.r[0], pt.r[1], pt.r[2])), s.fromArray(pt.s)); g.applyMatrix4(m); c.setHex(pt.hex);
+    const A = g.attributes.position.array, N = g.attributes.normal.array;
+    for (let i = 0; i + 8 < A.length; i += 9) {
+      const k = 1 - jit / 2 + R() * jit;
+      for (let j = 0; j < 9; j += 3) { const l = Math.hypot(N[i + j], N[i + j + 1], N[i + j + 2]) || 1, sh = k * (0.80 + 0.20 * (N[i + j + 1] / l * 0.5 + 0.5)); pos.push(A[i + j], A[i + j + 1], A[i + j + 2]); nor.push(N[i + j] / l, N[i + j + 1] / l, N[i + j + 2] / l); col.push(c.r * sh, c.g * sh, c.b * sh); }
+    }
+    g.dispose();
+  }
+  const o = new THREE.BufferGeometry(); o.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); o.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); o.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); return o;
+}
+function wLimb(P, Rr, o = {}) {       // a tapered tube through points P: arms, ears, necks. flat squashes it one way, face turns the flat side
+  const n = o.n || 14, rs = o.rs || 10, flat = o.flat ?? 1, cv = new THREE.CatmullRomCurve3(P.map(p => new THREE.Vector3(...p))), F = cv.computeFrenetFrames(n, false), pos = [], idx = [], a = new THREE.Vector3(), side = new THREE.Vector3(), up = new THREE.Vector3(), t = new THREE.Vector3(), f = new THREE.Vector3(...(o.face || [0, 0, 1]));
+  for (let i = 0; i <= n; i++) {
+    const u = i / n, k = u * (Rr.length - 1), j = Math.min(Rr.length - 2, k | 0), r = lerp(Rr[j], Rr[j + 1], k - j); cv.getPointAt(u, a); t.copy(F.tangents[i]); side.crossVectors(t, f); if (side.lengthSq() < 1e-6) side.set(1, 0, 0); side.normalize(); up.crossVectors(side, t).normalize();
+    for (let q = 0; q < rs; q++) { const g = q / rs * Math.PI * 2, x = Math.cos(g) * r, y = Math.sin(g) * r * flat; pos.push(a.x + side.x * x + up.x * y, a.y + side.y * x + up.y * y, a.z + side.z * x + up.z * y); }
+  }
+  for (let i = 0; i < n; i++) for (let q = 0; q < rs; q++) { const A = i * rs + q, B = i * rs + (q + 1) % rs, C = A + rs, D = B + rs; idx.push(A, C, B, B, C, D); }
+  for (const [ring, inv] of [[0, 1], [n, 0]]) { cv.getPointAt(ring / n, a); const c = pos.length / 3; pos.push(a.x, a.y, a.z); for (let q = 0; q < rs; q++) { const A = ring * rs + q, B = ring * rs + (q + 1) % rs; if (inv) idx.push(c, A, B); else idx.push(c, B, A); } }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); return g;
+}
+const hvPart = (parts, seed, jit) => new THREE.Mesh(hBake(parts, seed, jit), wMat);
+const hvAt = (o, x, y, z) => { o.position.set(x, y, z); return o; };
+function hvJoint(parent, x, y, z) { const g = new THREE.Group(); g.position.set(x, y, z); parent.add(g); return g; }
+const HV_EYE = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true });
+
+function buildRabbit() {              // Buh Rabbit: marsh rabbit, indigo waistcoat, a flat straw hat pushed back between his ears, and a nickel he can't leave alone
+  const fur = 0x86694a, dark = 0x5f4731, pale = 0xdcc9a2, cloth = 0x33557c, shirt = 0xe4d9bf, brass = 0xc79a45, root = new THREE.Group(), J = {};
+  J.hips = hvJoint(root, 0, 0.60, 0);
+  const vest = [[0.166, -0.085], [0.202, 0.0], [0.217, 0.14], [0.211, 0.27], [0.190, 0.36], [0.164, 0.425], [0.150, 0.440]].map(([r, y]) => new THREE.Vector2(r, y));
+  J.hips.add(hvPart([
+    wp(wCyl(0.085, 0.075, 0.62, 10), 0x4a3a2c, [-0.095, -0.30, 0]), wp(wCyl(0.085, 0.075, 0.62, 10), 0x4a3a2c, [0.095, -0.30, 0]), wp(wSph(0.17, 14, 10), 0x4a3a2c, [0, -0.04, 0], [0, 0, 0], [1.08, 0.7, 0.95]),
+    wp(wSph(0.1, 10, 8), 0x2c211a, [-0.1, -0.58, 0.07], [0, 0, 0], [0.8, 0.42, 1.7]), wp(wSph(0.1, 10, 8), 0x2c211a, [0.1, -0.58, 0.07], [0, 0, 0], [0.8, 0.42, 1.7]),
+    wp(wLathe([[0, -0.10], [0.15, -0.09], [0.188, 0.0], [0.202, 0.14], [0.196, 0.27], [0.172, 0.37], [0.132, 0.455], [0.085, 0.505], [0.066, 0.545], [0, 0.55]], 30), shirt), wp(wLimb([[-0.150, 0.400, 0.0], [0, 0.452, -0.012], [0.150, 0.400, 0.0]], [0.062, 0.088, 0.062], { n: 14, rs: 14 }), shirt),
+    wp(new THREE.LatheGeometry(vest, 30, 0.40, Math.PI * 2 - 0.80), cloth, [0, 0, 0], [0, 0, 0], [1, 1, 1]),
+    ...[-1, 1].map(s => wp(wLimb([[s * 0.112, 0.415, 0.158], [s * 0.104, 0.468, 0.085], [s * 0.100, 0.482, -0.01], [s * 0.106, 0.462, -0.10], [s * 0.114, 0.415, -0.165]], [0.040, 0.044, 0.044, 0.044, 0.040], { n: 14, rs: 8, flat: 0.30, face: [s * 0.45, 1, 0] }), cloth)),      // the straps of it, over his shoulders
+    wp(wTorus(0.182, 0.013, Math.PI * 2, 6, 26), 0x2b2018, [0, -0.045, 0], [Math.PI / 2, 0, 0]),
+    ...[0.05, 0.14, 0.23].map(y => wp(wSph(0.011, 8, 6), brass, [0.072 - (y - 0.05) * 0.03, y, 0.198 - Math.max(0, y - 0.16) * 0.12])),
+    wp(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[0.07, 0.10, 0.205], [0.10, 0.055, 0.205], [0.145, 0.075, 0.165]].map(a => new THREE.Vector3(...a))), 10, 0.0045, 5), brass),   // his watch chain
+    wp(wCone(0.034, 0.075, 6), 0x9c2a2a, [-0.040, 0.492, 0.112], [0, 0, -Math.PI / 2], [1, 1, 0.5]), wp(wCone(0.034, 0.075, 6), 0x9c2a2a, [0.040, 0.492, 0.112], [0, 0, Math.PI / 2], [1, 1, 0.5]), wp(wSph(0.016, 8, 6), 0x7a1f1f, [0, 0.492, 0.120]),
+    wp(wSph(0.07, 10, 8), pale, [0, -0.02, -0.19], [0, 0, 0], [1, 1, 0.8]),              // his tail
+  ], 11));
+  const hand = (s) => [wp(wSph(0.046, 10, 8), fur, [0, 0, 0.012], [0, 0, 0], [0.9, 0.62, 1.15]), ...[-0.024, 0, 0.024].map(x => wp(wLimb([[x, 0, 0.045], [x * 1.25, -0.004, 0.078], [x * 1.3, -0.016, 0.098]], [0.0155, 0.015, 0.011], { n: 5, rs: 7 }), fur)), wp(wLimb([[s * 0.034, 0, 0.012], [s * 0.056, 0.004, 0.038], [s * 0.055, 0.0, 0.056]], [0.0155, 0.014, 0.010], { n: 5, rs: 7 }), fur)];
+  for (const s of [-1, 1]) {            // shirt sleeves rolled to the elbow, with a garter
+    const sh = hvJoint(J.hips, s * 0.176, 0.392, 0.006); J['sh' + (s > 0 ? 'L' : 'R')] = sh;
+    sh.add(hvPart([wp(wSph(0.066, 14, 10), shirt), wp(wLimb([[0, 0.0, 0], [s * 0.030, -0.08, 0.0], [s * 0.05, -0.20, 0.01]], [0.066, 0.061, 0.050], { n: 9, rs: 14 }), shirt), wp(wTorus(0.056, 0.009, Math.PI * 2, 6, 16), 0x9c2a2a, [s * 0.043, -0.125, 0.004], [Math.PI / 2, s * 0.15, 0]), wp(wTorus(0.047, 0.012, Math.PI * 2, 6, 14), 0xd0c4a6, [s * 0.05, -0.200, 0.01], [Math.PI / 2, 0, 0])], 20 + s));
+    const el = hvJoint(sh, s * 0.05, -0.205, 0.01); J['el' + (s > 0 ? 'L' : 'R')] = el;
+    el.add(hvPart([wp(wLimb([[0, 0, 0], [0, -0.09, 0.012], [0, -0.185, 0.018]], [0.040, 0.036, 0.029], { n: 8, rs: 10 }), fur)], 30 + s));
+    const wr = hvJoint(el, 0, -0.195, 0.02); wr.rotation.x = Math.PI / 2; J['wr' + (s > 0 ? 'L' : 'R')] = wr; wr.add(hvPart(hand(s), 40 + s));
+  }
+  J.neck = hvJoint(J.hips, 0, 0.53, 0.01); J.head = hvJoint(J.neck, 0, 0.03, 0.01);
+  J.neck.add(hvPart([wp(wCyl(0.058, 0.07, 0.10, 12), fur, [0, 0.0, 0]), wp(wCone(0.052, 0.10, 8), pale, [0, -0.005, 0.055], [Math.PI + 0.35, 0, 0], [1, 1, 0.6])], 12));
+  J.head.add(hvPart([
+    wp(wSph(0.130, 22, 16), fur, [0, 0.140, 0.0], [0, 0, 0], [0.92, 1.0, 1.0]), wp(wSph(0.085, 18, 12), fur, [0, 0.112, 0.082], [0, 0, 0], [0.90, 0.82, 0.95]),
+    wp(wSph(0.055, 14, 10), pale, [-0.036, 0.084, 0.122], [0, 0, 0], [1, 0.82, 0.86]), wp(wSph(0.055, 14, 10), pale, [0.036, 0.084, 0.122], [0, 0, 0], [1, 0.82, 0.86]),          // the muzzle
+    wp(wSph(0.060, 12, 10), 0x977a58, [-0.076, 0.088, 0.060], [0, 0, 0], [0.8, 0.9, 0.9]), wp(wSph(0.060, 12, 10), 0x977a58, [0.076, 0.088, 0.060], [0, 0, 0], [0.8, 0.9, 0.9]),
+    wp(wSph(0.0205, 10, 8), 0x6e3b35, [0, 0.119, 0.169], [0.3, 0, 0], [1.25, 0.8, 0.8]), wp(wBox(0.004, 0.030, 0.004), 0x4a2a24, [0, 0.096, 0.1745]),
+    ...[-1, 1].flatMap(s => [wp(wLimb([[s * 0.071, 0.196, 0.098], [s * 0.052, 0.207, 0.112], [s * 0.030, 0.199, 0.118]], [0.004, 0.0085, 0.004], { n: 6, rs: 6 }), dark),       // a brow with a plan behind it
+      ...[-0.18, 0.02, 0.22].map(a => wp(wLimb([[s * 0.052, 0.088 + a * 0.06, 0.150], [s * 0.115, 0.092 + a * 0.22, 0.150], [s * 0.165, 0.082 + a * 0.34, 0.128]], [0.0014, 0.0011, 0.0005], { n: 5, rs: 4 }), 0xcfc3aa)),
+      wp(wCone(0.030, 0.07, 6), fur, [s * 0.098, 0.055, 0.022], [0.2, 0, s * 2.35], [1, 1, 0.6])]),
+    wp(wTorus(0.118, 0.012, Math.PI * 2, 6, 26), 0x2f241b, [0, 0.248, -0.012], [Math.PI / 2 - 0.20, 0, 0], [1, 1, 1.4]),                                       // the hat: brim, crown, band and a buzzard's feather
+    wp(wLathe([[0.090, 0.0], [0.168, -0.006], [0.186, 0.006], [0.184, 0.013], [0.092, 0.010]], 26), 0xc9a765, [0, 0.250, -0.012], [-0.20, 0, 0]), wp(wLathe([[0.110, 0.0], [0.112, 0.055], [0.098, 0.072], [0, 0.068]], 24), 0xbf9b58, [0, 0.252, -0.012], [-0.20, 0, 0]),
+    wp(wLimb([[0.104, 0.262, -0.02], [0.130, 0.330, -0.045], [0.135, 0.400, -0.095]], [0.004, 0.017, 0.002], { n: 9, rs: 6, flat: 0.18 }), 0x26201d),
+  ], 13, 0.05));
+  J.jaw = hvJoint(J.head, 0, 0.078, 0.070); J.jaw.add(hvPart([wp(wSph(0.040, 12, 9), pale, [0, -0.026, 0.040], [0, 0, 0], [0.95, 0.52, 1.0])], 14));
+  J.head.add(hvPart([wp(wBox(0.0125, 0.026, 0.005), 0xf2ead4, [-0.0068, 0.056, 0.160], [-0.12, 0, 0.03]), wp(wBox(0.0125, 0.026, 0.005), 0xf2ead4, [0.0068, 0.056, 0.160], [-0.12, 0, -0.03])], 15, 0.02));
+  J.eyes = []; J.lids = [];
+  for (const s of [-1, 1]) {
+    const e = hvJoint(J.head, s * 0.058, 0.157, 0.098); J.eyes.push(e); const ball = new THREE.Mesh(hBake([wp(wSph(0.0305, 16, 12), 0xefe2c4, [0, 0, -0.002], [0, 0, 0], [0.92, 1.12, 0.8]), wp(wSph(0.0245, 14, 12), 0x5a3216, [0, -0.001, 0.0080], [0, 0, 0], [0.86, 1.10, 0.75]), wp(wSph(0.0165, 12, 10), 0x0d0806, [0, -0.001, 0.0178], [0, 0, 0], [0.85, 1.1, 0.60]), wp(wSph(0.0062, 8, 6), 0xfff6e0, [-0.007, 0.0115, 0.0262])], 16, 0.02), HV_EYE); e.add(ball);
+    const l = new THREE.Mesh(hBake([wp(new THREE.SphereGeometry(0.0345, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.52), fur, [0, 0, 0], [0, 0, 0], [0.94, 1.12, 0.90])], 17, 0.04), wMat); hvAt(l, s * 0.058, 0.157, 0.097); l.rotation.x = -0.95; J.head.add(l); J.lids.push(l);
+  }
+  for (const s of [-1, 1]) {             // long ears either side of the crown; the left one's been folded over since a dog caught it
+    const E = hvJoint(J.head, s * 0.066, 0.225, -0.055), bent = s > 0; E.rotation.z = -s * 0.16; J['ear' + (s > 0 ? 'L' : 'R')] = E;
+    const P = bent ? [[0, 0, 0], [s * 0.012, 0.13, -0.012], [s * 0.030, 0.235, -0.005], [s * 0.070, 0.255, 0.030], [s * 0.098, 0.180, 0.045]] : [[0, 0, 0], [s * 0.010, 0.15, -0.018], [s * 0.016, 0.29, -0.028], [s * 0.004, 0.40, -0.012]], q = P.map(([x, y, z]) => [x, y, z + 0.0095]);
+    E.add(hvPart([wp(wLimb(P, bent ? [0.024, 0.040, 0.046, 0.043, 0.010] : [0.024, 0.043, 0.048, 0.034, 0.006], { n: 18, rs: 12, flat: 0.36 }), fur), wp(wLimb(q, bent ? [0.010, 0.026, 0.031, 0.027, 0.004] : [0.010, 0.028, 0.033, 0.022, 0.003], { n: 18, rs: 10, flat: 0.34 }), 0xb98a72)], 18 + s, 0.05));
+  }
+  J.coin = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.0035, 18), new THREE.MeshStandardMaterial({ color: 0xcfc6b4, metalness: 0.85, roughness: 0.35, envMap: ENV, envMapIntensity: 0.9 })); root.add(J.coin);
+  return { root, J, headY: 1.33, kind: 'rabbit' };
+}
+
+function buildCooter() {              // Buh Cooter: an old river turtle in a rocking chair, a sweetgrass hat, spectacles, a corncob pipe and a quilt round his shoulders
+  const skin = 0x66733f, dk = 0x46502c, stripe = 0xcdb353, shell = 0x4a4229, plast = 0xc9ad66, wood = 0x6b4d36, straw = 0xcaa862, rush = 0x8f5f38, brass = 0xc79a45, root = new THREE.Group(), J = {};
+  J.rock = hvJoint(root, 0, 0, 0);
+  const chair = [];
+  for (const s of [-1, 1]) {
+    chair.push(wp(wLimb([[s * 0.27, 0.075, 0.40], [s * 0.27, 0.022, 0.20], [s * 0.27, 0.012, -0.06], [s * 0.27, 0.050, -0.34], [s * 0.27, 0.105, -0.48]], [0.017, 0.02, 0.02, 0.02, 0.015], { n: 16, rs: 7 }), wood));
+    chair.push(wStick([s * 0.26, 0.03, 0.22], [s * 0.26, 0.60, 0.24], 0.019, 0.017, wood, 8), wStick([s * 0.25, 0.03, -0.20], [s * 0.245, 1.10, -0.33], 0.020, 0.015, wood, 8), wp(wLimb([[s * 0.255, 0.595, -0.25], [s * 0.285, 0.612, 0.02], [s * 0.285, 0.600, 0.29]], [0.017, 0.026, 0.022], { n: 10, rs: 8, flat: 0.6, face: [0, 1, 0] }), wood));
+  }
+  chair.push(wp(wBox(0.54, 0.035, 0.48), 0x5b412e, [0, 0.375, 0.01]), wp(wLimb([[-0.255, 1.10, -0.33], [0, 1.155, -0.345], [0.255, 1.10, -0.33]], [0.022, 0.034, 0.022], { n: 12, rs: 8 }), wood)); for (const x of [-0.16, -0.08, 0, 0.08, 0.16]) chair.push(wStick([x, 0.40, -0.23], [x * 1.03, 1.12, -0.338], 0.011, 0.010, 0x7a5940, 6));
+  J.rock.add(hvPart(chair, 51));
+  const body = [wp(wSph(0.30, 26, 18), shell, [0, 0.69, -0.075], [0, 0, 0], [0.98, 1.10, 0.62]), wp(wSph(0.262, 24, 16), plast, [0, 0.665, 0.035], [0, 0, 0], [0.90, 1.14, 0.60])];
+  for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2, x = Math.sin(a) * 0.292, y = 0.69 + Math.cos(a) * 0.325; body.push(wp(wSph(0.043, 8, 6), i % 2 ? 0x5a5030 : 0x3c351f, [x, y, -0.035], [0, 0, -a], [1.0, 0.72, 0.62])); }          // the scalloped rim of his shell
+  for (const y of [0.50, 0.60, 0.70, 0.80]) body.push(wp(wLimb([[-0.19, y, 0.150 - Math.abs(y - 0.665) * 0.22], [0, y - 0.012, 0.193 - Math.abs(y - 0.665) * 0.20], [0.19, y, 0.150 - Math.abs(y - 0.665) * 0.22]], [0.002, 0.0042, 0.002], { n: 10, rs: 5 }), 0x7d6434)); body.push(wp(wLimb([[0, 0.42, 0.135], [0, 0.55, 0.183], [0, 0.70, 0.195], [0, 0.88, 0.150]], [0.002, 0.0042, 0.0042, 0.002], { n: 12, rs: 5 }), 0x7d6434));
+  const Q = [0x2f4a6a, 0x9c3a2c, 0xd0a040, 0xe6d8b4, 0x5d6f45, 0x8fc4bc, 0x6a3f2c];                                                                                  // a strip quilt round his shoulders
+  for (let i = 0; i < 26; i++) { const a = -2.50 + i / 25 * 5.0, x = Math.sin(a), z = -Math.cos(a), dr = 0.16 + 0.07 * Math.abs(Math.sin(i * 1.7)) + (Math.abs(a) > 2.1 ? 0.17 : 0), ox = x * 0.272, oz = -0.06 - z * 0.215; body.push(wp(wLimb([[x * 0.115, 1.018, 0.015 - z * 0.092], [x * 0.215, 0.985, -0.03 - z * 0.165], [ox, 0.90, oz], [ox * 1.03, 0.90 - dr, oz * 1.0 + (a > -1.6 && a < 1.6 ? 0 : 0.02)]], [0.030, 0.040, 0.042, 0.040], { n: 9, rs: 6, flat: 0.30, face: [x, 0.2, -z] }), Q[(i * 3 + (i >> 2)) % 7])); }
+  for (const s of [-1, 1]) body.push(wp(wLimb([[s * 0.15, 0.43, 0.12], [s * 0.165, 0.44, 0.30], [s * 0.165, 0.24, 0.37], [s * 0.165, 0.07, 0.37]], [0.085, 0.082, 0.062, 0.055], { n: 12, rs: 10 }), 0x3f4a5a), wp(wSph(0.075, 10, 8), skin, [s * 0.17, 0.045, 0.43], [0, 0, 0], [0.9, 0.55, 1.45]));                    // britches and bare feet
+  J.rock.add(hvPart(body, 52));
+  for (const s of [-1, 1]) {
+    const sh = hvJoint(J.rock, s * 0.255, 0.845, 0.055); J['sh' + (s > 0 ? 'L' : 'R')] = sh;
+    sh.add(hvPart([wp(wLimb([[0, 0, 0], [s * 0.050, -0.09, 0.045], [s * 0.045, -0.205, 0.085]], [0.058, 0.055, 0.046], { n: 9, rs: 10 }), skin), wp(wLimb([[s * 0.03, 0.02, 0.048], [s * 0.078, -0.08, 0.085], [s * 0.070, -0.19, 0.125]], [0.003, 0.0075, 0.003], { n: 8, rs: 5 }), stripe)], 60 + s));
+    const el = hvJoint(sh, s * 0.045, -0.205, 0.085); J['el' + (s > 0 ? 'L' : 'R')] = el;
+    const claws = [-0.030, -0.010, 0.012, 0.032].flatMap((x, i) => [wp(wLimb([[x * 0.8, 0, 0.185], [x * 1.25, -0.004, 0.225], [x * 1.4, -0.020, 0.246]], [0.0175, 0.016, 0.010], { n: 5, rs: 7 }), skin), wp(wCone(0.0085, 0.026, 6), 0xd8caa0, [x * 1.45, -0.030, 0.256], [Math.PI / 2 + 0.75, 0, 0])]);
+    el.add(hvPart([wp(wLimb([[0, 0, 0], [0, 0.004, 0.09], [0, 0, 0.18]], [0.046, 0.043, 0.036], { n: 8, rs: 10 }), skin), wp(wSph(0.046, 10, 8), skin, [0, 0, 0.178], [0, 0, 0], [1.0, 0.62, 1.0]), ...claws, wp(wLimb([[s * 0.030, 0.026, 0.01], [s * 0.026, 0.033, 0.09], [s * 0.018, 0.029, 0.17]], [0.003, 0.0065, 0.003], { n: 8, rs: 5 }), stripe)], 64 + s));
+  }
+  J.neck = hvJoint(J.rock, 0, 0.965, 0.045); J.neckMesh = hvPart([wp(wLimb([[0, -0.05, -0.03], [0, 0.055, 0.035], [0, 0.125, 0.085], [0, 0.165, 0.110]], [0.074, 0.063, 0.056, 0.054], { n: 12, rs: 14 }), skin), ...[-0.55, 0, 0.55].map(a => wp(wLimb([[Math.sin(a) * 0.060, 0.005, 0.052], [Math.sin(a) * 0.052, 0.068, 0.096], [Math.sin(a) * 0.047, 0.125, 0.140]], [0.003, 0.0065, 0.003], { n: 8, rs: 5 }), stripe)), ...[0.02, 0.055, 0.09].map(y => wp(wTorus(0.064 - y * 0.05, 0.007, Math.PI * 2, 5, 18), dk, [0, y, 0.005 + y * 0.72], [Math.PI / 2 - 0.55, 0, 0]))], 53); J.neck.add(J.neckMesh);
+  J.head = hvJoint(J.neck, 0, 0.165, 0.110);
+  const coil = (R0, R1, y0, y1, n) => Array.from({ length: n }, (_, i) => wp(wTorus(lerp(R0, R1, i / (n - 1)), 0.0088, Math.PI * 2, 5, 22), i % 4 === 2 ? rush : i % 4 === 3 ? 0xb8945a : straw, [0, lerp(y0, y1, i / (n - 1)), 0], [Math.PI / 2, 0, 0]));
+  J.head.add(hvPart([
+    wp(wSph(0.098, 22, 16), skin, [0, 0.040, 0.030], [0.10, 0, 0], [0.94, 0.86, 1.10]), wp(wSph(0.066, 18, 12), skin, [0, 0.022, 0.108], [0.15, 0, 0], [0.92, 0.78, 0.95]), wp(wSph(0.030, 12, 8), 0x7a6f3e, [0, 0.024, 0.160], [0.35, 0, 0], [1.15, 0.90, 0.72]),
+    ...[-1, 1].flatMap(s => [wp(wLimb([[s * 0.026, 0.066, 0.140], [s * 0.066, 0.062, 0.098], [s * 0.092, 0.040, 0.030], [s * 0.078, 0.016, -0.045]], [0.0035, 0.0085, 0.0100, 0.004], { n: 12, rs: 6 }), stripe), wp(wLimb([[s * 0.038, 0.010, 0.150], [s * 0.076, 0.002, 0.088], [s * 0.086, -0.012, 0.010]], [0.003, 0.0072, 0.003], { n: 10, rs: 6 }), stripe),
+      wp(wTorus(0.0345, 0.0036, Math.PI * 2, 6, 22), brass, [s * 0.043, 0.054, 0.146], [0, s * 0.34, 0]), wp(wLimb([[s * 0.076, 0.058, 0.136], [s * 0.096, 0.056, 0.075], [s * 0.098, 0.048, 0.0]], [0.0022, 0.0022, 0.0022], { n: 6, rs: 5 }), brass)]),
+    wp(wLimb([[-0.012, 0.061, 0.158], [0, 0.066, 0.162], [0.012, 0.061, 0.158]], [0.0026, 0.0026, 0.0026], { n: 5, rs: 5 }), brass),
+  ], 54, 0.05));
+  const hat = hvJoint(J.head, 0, 0.112, 0.012); hat.rotation.set(-0.10, 0, 0.05); J.hat = hat; hat.add(hvPart([...coil(0.090, 0.218, 0.006, -0.016, 9), ...coil(0.100, 0.092, 0.012, 0.075, 5), ...coil(0.085, 0.012, 0.084, 0.098, 6), wp(wCyl(0.092, 0.099, 0.07, 22), 0xb08f52, [0, 0.045, 0]), wp(wCyl(0.215, 0.092, 0.012, 30), 0xb08f52, [0, -0.006, 0])], 55, 0.06));
+  J.jaw = hvJoint(J.head, 0, 0.0, 0.050); J.jaw.add(hvPart([wp(wSph(0.060, 16, 10), 0x8d8a4c, [0, -0.022, 0.052], [0.05, 0, 0], [0.92, 0.42, 1.05])], 56, 0.05));
+  J.pipe = hvJoint(J.jaw, 0.030, -0.006, 0.096); J.pipe.rotation.y = 0.45; J.pipe.add(hvPart([wp(wLimb([[0, 0, 0], [0, -0.012, 0.055], [0, -0.006, 0.098]], [0.0052, 0.0052, 0.0060], { n: 8, rs: 6 }), 0x2a1d14), wp(wCyl(0.0205, 0.0165, 0.050, 12), 0xc8a45c, [0, 0.016, 0.110]), wp(wCyl(0.0160, 0.0160, 0.004, 10), 0x201612, [0, 0.0405, 0.110])], 57, 0.10));
+  J.ember = new THREE.Mesh(new THREE.CircleGeometry(0.0125, 10), new THREE.MeshBasicMaterial({ color: 0xff7a2a })); J.ember.rotation.x = -Math.PI / 2; hvAt(J.ember, 0, 0.0432, 0.110); J.pipe.add(J.ember);
+  J.eyes = []; J.lids = [];
+  for (const s of [-1, 1]) {
+    const e = hvJoint(J.head, s * 0.041, 0.053, 0.121); e.rotation.y = s * 0.30; J.eyes.push(e); e.add(new THREE.Mesh(hBake([wp(wSph(0.0235, 14, 12), 0xd9b24a), wp(wSph(0.0140, 12, 10), 0x120c08, [0, 0, 0.0158], [0, 0, 0], [1, 1, 0.65]), wp(wSph(0.0045, 8, 6), 0xfff6e0, [-0.0055, 0.0080, 0.0240])], 58, 0.02), HV_EYE));
+    const l = new THREE.Mesh(hBake([wp(new THREE.SphereGeometry(0.0265, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.52), skin)], 59, 0.04), wMat); hvAt(l, s * 0.041, 0.053, 0.121); l.rotation.set(-0.58, s * 0.30, -s * 0.24); J.head.add(l); J.lids.push(l);
+  }
+  return { root, J, headY: 1.17, kind: 'cooter' };
+}
+// ---- textures: strip quilts pieced from whatever was in the scrap bag, ground swept with a brush broom, an awning that's seen some sun
+const HV_CLOTH = ['#2f4a6a', '#8c2f2a', '#c08a2e', '#e2d3ae', '#5a3d28', '#6e7f52', '#8fc4bc', '#33302e', '#b8653a'];
+const HV_TEX = {}, hvKeep = (k, make) => HV_TEX[k] || (HV_TEX[k] = make());        // made once, used wherever they're wanted
+function hvQuiltTex(seed) {
+  return hvKeep('quilt' + seed, () => cageTex(512, 512, true, (x, W, H) => {
+    const R = rng(seed), cols = 5 + (R() * 3 | 0), cw = W / cols; x.fillStyle = '#e2d3ae'; x.fillRect(0, 0, W, H);
+    for (let c = 0; c < cols; c++) {
+      let y = -R() * 30, last = -1; const wide = R() < 0.35;
+      while (y < H) {
+        const h = (wide ? 60 : 24) + R() * (wide ? 90 : 52); let k = (R() * HV_CLOTH.length) | 0; if (k === last) k = (k + 3) % HV_CLOTH.length; last = k; x.fillStyle = HV_CLOTH[k]; x.fillRect(c * cw, y, cw + 1, h + 1);
+        const kind = R(); x.globalAlpha = 0.28;
+        if (kind < 0.25) { x.fillStyle = '#f4ead2'; for (let i = 4; i < cw; i += 11) x.fillRect(c * cw + i, y, 2.5, h); }                       // ticking
+        else if (kind < 0.45) { x.fillStyle = '#1b1410'; for (let i = 3; i < cw; i += 14) x.fillRect(c * cw + i, y, 5, h); for (let i = 3; i < h; i += 14) x.fillRect(c * cw, y + i, cw, 5); }      // plaid
+        else if (kind < 0.58) { x.fillStyle = '#f4ead2'; for (let i = 0; i < cw * h / 190; i++) { x.beginPath(); x.arc(c * cw + R() * cw, y + R() * h, 2.2, 0, 7); x.fill(); } }                                    // sprigged flour sack
+        x.globalAlpha = 1; x.fillStyle = 'rgba(20,12,8,0.22)'; x.fillRect(c * cw, y + h - 1.5, cw, 2.5); y += h;
+      }
+      x.fillStyle = 'rgba(20,12,8,0.25)'; x.fillRect(c * cw - 1, 0, 2.5, H);
+    }
+    x.strokeStyle = 'rgba(244,234,210,0.45)'; x.lineWidth = 1.3; x.setLineDash([5, 5]);                                                          // fans of hand quilting
+    for (let fy = 0; fy < H + 80; fy += 86) for (let fx = 0; fx < W + 80; fx += 86) for (const r of [26, 42, 58, 74]) { x.beginPath(); x.arc(fx, fy, r, Math.PI, Math.PI * 1.5); x.stroke(); }
+    x.setLineDash([]); for (let i = 0; i < 900; i++) { x.fillStyle = `rgba(${R() < 0.5 ? '30,20,12' : '240,228,200'},${0.03 + R() * 0.07})`; x.fillRect(R() * W, R() * H, 2 + R() * 6, 1 + R() * 2); }
+    x.strokeStyle = HV_CLOTH[(seed * 5) % 3]; x.lineWidth = 16; x.strokeRect(8, 8, W - 16, H - 16);
+  }));
+}
+function hvGroundTex(kind) {          // pale dirt with the broom's arcs in it, or a turn-in with tyre tracks; it fades out into the night at the edges
+  return hvKeep('ground' + kind, () => cageTex(1024, 1024, true, (x, W, H) => {
+    const R = rng(kind === 'yard' ? 5 : 6), C = W / 2; x.fillStyle = kind === 'yard' ? '#8d7a5e' : '#6e5c46'; x.fillRect(0, 0, W, H);
+    for (let i = 0; i < 9000; i++) { x.fillStyle = R() < 0.5 ? `rgba(255,236,200,${0.03 + R() * 0.06})` : `rgba(30,20,10,${0.04 + R() * 0.08})`; const s = 1 + R() * 3; x.fillRect(R() * W, R() * H, s, s); }
+    if (kind === 'yard') for (let i = 0; i < 150; i++) {              // each pass of the broom: a fan of fine lines, one laid over the next
+      const cx = R() * W, cy = R() * H, a0 = R() * 6.283, span = 0.9 + R() * 0.7, r0 = 55 + R() * 45; for (let k = 0; k < 13; k++) { x.strokeStyle = k % 2 ? `rgba(48,34,20,${0.10 + R() * 0.10})` : `rgba(240,222,186,${0.07 + R() * 0.09})`; x.lineWidth = 1.2 + R() * 1.6; x.beginPath(); x.arc(cx, cy, r0 + k * 4.6 + R() * 1.6, a0, a0 + span); x.stroke(); }
+    } else for (const [ox, cv] of [[-70, 26], [70, 26]]) {
+      for (const lane of [-1, 1]) { x.strokeStyle = 'rgba(28,20,12,0.42)'; x.lineWidth = 19; x.beginPath(); x.moveTo(-20, 350 + lane * 44 + ox * 0.1); x.bezierCurveTo(300, 330 + lane * 44, 640, 330 + lane * 44 + cv, W + 20, 390 + lane * 46); x.stroke(); x.strokeStyle = 'rgba(230,208,170,0.10)'; x.lineWidth = 3; x.setLineDash([5, 8]); x.stroke(); x.setLineDash([]); }
+    }
+    for (let i = 0; i < 240; i++) { const a = R() * 6.283, r = C * Math.sqrt(R()); x.fillStyle = `rgba(${R() < 0.5 ? '96,72,40' : '70,78,46'},0.7)`; x.save(); x.translate(C + Math.cos(a) * r, C + Math.sin(a) * r); x.rotate(R() * 6.283); x.beginPath(); x.ellipse(0, 0, 5 + R() * 4, 1.6 + R(), 0, 0, 7); x.fill(); x.restore(); }          // a few leaves got past the broom
+    const g = x.createRadialGradient(C, C, C * 0.62, C, C, C); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,1)'); x.globalCompositeOperation = 'destination-out'; x.fillStyle = g; x.fillRect(0, 0, W, H); x.globalCompositeOperation = 'source-over';
+  }));
+}
+const hvStripeTex = () => hvKeep('stripe', () => cageTex(512, 256, true, (x, W, H) => { const R = rng(9); for (let i = 0; i < 16; i++) { x.fillStyle = i % 2 ? '#dccba4' : '#7e2c26'; x.fillRect(i * W / 16, 0, W / 16 + 1, H); } for (let i = 0; i < 700; i++) { x.fillStyle = `rgba(${R() < 0.6 ? '40,26,16' : '250,240,214'},${0.03 + R() * 0.07})`; x.fillRect(R() * W, R() * H, 3 + R() * 26, 1 + R() * 4); } x.fillStyle = '#5a6a4a'; x.fillRect(300, 120, 46, 40); x.strokeStyle = 'rgba(240,230,200,0.6)'; x.setLineDash([5, 4]); x.strokeRect(303, 123, 40, 34); }));      // one patch
+function hvBoard(w, h, seed, lines, o = {}) {          // a painted board, screwed to something. lines: [text, y (0..1), size, colour, heavy]
+  const pw = 768, ph = Math.round(768 * h / w), t = hvKeep('board' + seed, () => cageTex(pw, ph, true, (x, W, H) => {
+    const R = rng(seed), n = Math.max(1, Math.round(h / 0.13)); for (let i = 0; i < n; i++) { const b = 0.82 + R() * 0.3, c = o.wood || [92, 66, 44]; x.fillStyle = `rgb(${c[0] * b | 0},${c[1] * b | 0},${c[2] * b | 0})`; x.fillRect(0, i * H / n, W, H / n - 2); for (let k = 0; k < 16; k++) { x.strokeStyle = `rgba(24,14,8,${0.08 + R() * 0.14})`; x.lineWidth = 1 + R() * 1.4; const y = (i + R()) * H / n; x.beginPath(); x.moveTo(0, y); x.bezierCurveTo(W * 0.3, y + R() * 8 - 4, W * 0.7, y + R() * 8 - 4, W, y + R() * 6 - 3); x.stroke(); } }
+    x.textAlign = 'center'; x.textBaseline = 'middle'; for (const [text, y, size, col, heavy] of lines) { const s = fitFont(x, text, heavy === false ? 400 : 900, size * H, W * 0.9); x.font = heavy === false ? ft(s) : fd(s); pressText(x, text, W / 2, y * H, col, 'rgba(20,12,8,0.6)', Math.max(2, s * 0.05)); }
+    x.globalCompositeOperation = 'source-atop'; for (let i = 0; i < 420; i++) { x.fillStyle = `rgba(${R() < 0.5 ? '60,42,28' : '20,12,8'},${0.10 + R() * 0.30})`; x.fillRect(R() * W, R() * H, 2 + R() * 12, 1 + R() * 2.4); }
+    for (const [cx, cy] of [[18, 18], [W - 18, 18], [18, H - 18], [W - 18, H - 18]]) { x.fillStyle = '#1b1410'; x.beginPath(); x.arc(cx, cy, 6, 0, 7); x.fill(); }
+  }));
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.024), [wMat0(0x4a3424), wMat0(0x4a3424), wMat0(0x4a3424), wMat0(0x4a3424), new THREE.MeshLambertMaterial({ map: t }), wMat0(0x4a3424)]); return m;
+}
+const WM0 = {}, wMat0 = hex => WM0[hex] || (WM0[hex] = new THREE.MeshLambertMaterial({ color: hex }));
+
+// ---- the goods, laid out to be looked at: what each kind of thing is, at a glance
+function hvCoil(R0, R1, y0, y1, n, c = [0xcaa862, 0xb8945a, 0x8f5f38]) { return Array.from({ length: n }, (_, i) => wp(wTorus(lerp(R0, R1, i / Math.max(1, n - 1)), 0.0068, Math.PI * 2, 5, 20), i % 4 === 2 ? c[2] : c[i % 2], [0, lerp(y0, y1, i / Math.max(1, n - 1)), 0], [Math.PI / 2, 0, 0])); }
+const HV_GOODS = {}, hvGood = kind => { const g = (HV_GOODS[kind] || (HV_GOODS[kind] = hvGoods(kind))).clone(); g.visible = true; return g; };
+function hvGoods(kind) {
+  const g = new THREE.Group(), add = (parts, seed, mat) => { const m = new THREE.Mesh(hBake(parts, seed), mat || wMat); g.add(m); return m; };
+  if (kind === 'gun') {                 // a box of forty-fives with the lid off
+    add([wp(wBox(0.132, 0.062, 0.092), 0xa8814f, [0, 0.031, 0]), wp(wBox(0.134, 0.030, 0.0935), 0x8c2424, [0, 0.030, 0]), wp(wBox(0.080, 0.022, 0.095), 0xefe3c8, [0, 0.030, 0]), wp(wBox(0.122, 0.004, 0.082), 0x3a2a1c, [0, 0.0625, 0]),
+      ...Array.from({ length: 15 }, (_, i) => [-0.048 + (i % 5) * 0.024, (i / 5 | 0) * 0.025 - 0.025]).flatMap(([x, z]) => [wp(wCyl(0.0088, 0.0088, 0.026, 9), 0xd0a24a, [x, 0.074, z]), wp(wSph(0.0084, 8, 6), 0x9a8f86, [x, 0.087, z], [0, 0, 0], [1, 1.35, 1])]), wp(wCyl(0.009, 0.009, 0.028, 9), 0xd0a24a, [0.088, 0.009, 0.050], [Math.PI / 2, 0, 0.7]), wp(wSph(0.0085, 8, 6), 0x9a8f86, [0.097, 0.009, 0.0605], [Math.PI / 2, 0, 0.7], [1, 1.4, 1])], 71);
+  } else if (kind === 'lighter') {      // a cigar box, open
+    const lid = wp(wBox(0.170, 0.006, 0.120), 0x8a5530, [0, 0.106, -0.0745], [-1.36, 0, 0]);
+    add([wp(wBox(0.172, 0.046, 0.122), 0x7a4726, [0, 0.023, 0]), wp(wBox(0.158, 0.006, 0.108), 0x2c1a10, [0, 0.0455, 0]), lid, wp(wBox(0.120, 0.0065, 0.078), 0xd9b45a, [0, 0.107, -0.0725], [-1.36, 0, 0]), wp(wBox(0.090, 0.028, 0.1235), 0xefe3c8, [0, 0.023, 0]), wp(wBox(0.060, 0.016, 0.1245), 0x8c2424, [0, 0.023, 0]),
+      ...[-0.055, -0.033, -0.011, 0.011, 0.033, 0.055].flatMap((x, i) => [wp(wLimb([[x, 0.054, -0.047], [x, 0.055, 0], [x, 0.054, 0.047]], [0.0082, 0.0100, 0.0070], { n: 7, rs: 9 }), 0x5c3820 + i * 0x010000), wp(wCyl(0.0106, 0.0106, 0.010, 9), 0xc8442e, [x, 0.055, 0.017], [Math.PI / 2, 0, 0])])], 72);
+  } else if (kind === 'tea') {          // a jar of sweet tea, lemon and all
+    add([wp(wCyl(0.043, 0.043, 0.094, 18), 0xb06a24, [0, 0.055, 0]), wp(wCyl(0.043, 0.043, 0.004, 18), 0xd99a48, [0, 0.103, 0]), wp(wCyl(0.021, 0.021, 0.006, 14), 0xf0d25a, [0.012, 0.106, 0.010], [0.3, 0, 0.2]), wp(wCyl(0.046, 0.046, 0.021, 18), 0x9aa0a4, [0, 0.151, 0]), wp(wTorus(0.046, 0.003, Math.PI * 2, 5, 20), 0x7e8488, [0, 0.143, 0], [Math.PI / 2, 0, 0])], 73);
+    const gl = add([wp(wLathe([[0, 0.002], [0.047, 0.002], [0.051, 0.012], [0.051, 0.115], [0.044, 0.132], [0.043, 0.143]], 20), 0xe8efe8)], 74, wGlassMat(0.28)); gl.renderOrder = 26;
+  } else if (kind === 'abil') {         // a mojo hand: red flannel, tied tight, with whatever's in it kept to yourself
+    add([wp(wLathe([[0, 0], [0.040, 0.002], [0.056, 0.018], [0.060, 0.044], [0.051, 0.072], [0.029, 0.093], [0.0175, 0.101], [0.026, 0.113], [0.037, 0.128], [0.030, 0.130], [0.012, 0.112], [0, 0.112]], 13), 0xa82c26, [0, 0, 0], [0, 0.2, 0], [1.08, 1, 0.94]), wp(wTorus(0.0205, 0.0052, Math.PI * 2, 6, 16), 0xe0cc9a, [0, 0.101, 0], [Math.PI / 2, 0, 0]), wp(wLimb([[0.018, 0.100, 0.010], [0.040, 0.080, 0.045], [0.036, 0.045, 0.063]], [0.0028, 0.0026, 0.0024], { n: 8, rs: 5 }), 0xe0cc9a), wp(wLimb([[0.012, 0.100, 0.016], [0.016, 0.076, 0.054], [0.010, 0.050, 0.066]], [0.0028, 0.0026, 0.0024], { n: 8, rs: 5 }), 0xe0cc9a),
+      wp(wCyl(0.0125, 0.0125, 0.003, 14), 0xd9cfb0, [0.036, 0.040, 0.0635], [Math.PI / 2 - 0.1, 0, 0]), wp(wSph(0.0066, 8, 6), 0x8fc4bc, [0.010, 0.045, 0.0675])], 75);
+  } else if (kind === 'tech') {         // a conjure bottle: cobalt glass with a light in it
+    add([wp(wCyl(0.0125, 0.0105, 0.026, 9), 0xb48a58, [0, 0.196, 0]), wp(wTorus(0.0165, 0.0036, Math.PI * 2, 5, 14), 0xa82c26, [0, 0.160, 0], [Math.PI / 2, 0, 0]), wp(wBox(0.036, 0.048, 0.0018), 0xefe3c8, [0.012, 0.085, 0.0375], [0.05, 0.08, -0.14]), wp(wBox(0.022, 0.004, 0.0022), 0x3a2a1c, [0.012, 0.092, 0.0382], [0.05, 0.08, -0.14]), wp(wBox(0.016, 0.004, 0.0022), 0x3a2a1c, [0.012, 0.081, 0.0384], [0.05, 0.08, -0.14])], 76);
+    const gl = add([wp(wLathe([[0, 0], [0.032, 0], [0.036, 0.006], [0.036, 0.112], [0.029, 0.134], [0.0145, 0.150], [0.013, 0.180], [0.0165, 0.184], [0.0150, 0.190], [0, 0.190]], 16), 0x2a55d0)], 77, hvCobalt()); gl.renderOrder = 26;      // (after the cards behind it, or the neck goes missing)
+    const s = new THREE.Sprite(hvBlueMat()); s.scale.setScalar(0.20); s.position.y = 0.07; g.add(s); g.userData.glow = s;
+  } else {                              // red rice in an enamel bowl, shrimp on top
+    const R = rng(8); add([wp(wLathe([[0, 0], [0.040, 0], [0.044, 0.008], [0.066, 0.030], [0.080, 0.056], [0.0835, 0.0575], [0.078, 0.052], [0, 0.030]], 24), 0x3e6a96), wp(wTorus(0.0815, 0.0032, Math.PI * 2, 5, 26), 0xefe3c8, [0, 0.0572, 0], [Math.PI / 2, 0, 0]), wp(wSph(0.074, 18, 10), 0xc4502a, [0, 0.048, 0], [0, 0, 0], [1, 0.42, 1]),
+      ...Array.from({ length: 58 }, () => { const a = R() * 6.283, r = 0.066 * Math.sqrt(R()); return wp(wSph(0.0052, 5, 4), R() < 0.22 ? 0x7c9a48 : R() < 0.5 ? 0xe07a3c : 0xd05a2c, [Math.cos(a) * r, 0.0505 + Math.sqrt(Math.max(0, 1 - (r / 0.074) ** 2)) * 0.031, Math.sin(a) * r], [R() * 3, R() * 3, 0], [1.6, 0.8, 0.8]); }),
+      ...[[0.020, 0.012, 0.2], [-0.024, 0.020, 2.0], [0.002, -0.028, 3.9]].map(([x, z, a]) => wp(wTorus(0.0155, 0.0066, Math.PI * 1.35, 7, 12), 0xf0a080, [x, 0.0850, z], [Math.PI / 2 - 0.25, 0, a])),
+      wp(wLimb([[0.030, 0.074, -0.030], [0.075, 0.094, -0.062], [0.118, 0.112, -0.088]], [0.0045, 0.0032, 0.0055], { n: 9, rs: 6, flat: 0.5 }), 0xb8bcc0)], 78);
+  }
+  return g;
+}
+let HV_COB = null, HV_BLUE = null;
+const hvCobalt = () => HV_COB || (HV_COB = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.72, depthWrite: false, emissive: 0x0b1f5a }));
+const hvBlueMat = () => HV_BLUE || (HV_BLUE = new THREE.SpriteMaterial({ map: radialTex([[0, 'rgba(170,214,255,0.85)'], [0.25, 'rgba(84,140,255,0.34)'], [0.6, 'rgba(50,96,230,0.09)'], [1, 'rgba(40,80,220,0)']]), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+
+// ---- lightning bugs: wandering in the dark, each one lit for a moment every few seconds. One draw for the lot
+function hvBugs(n, R, y0, y1, seed) {
+  const r = rng(seed), P = new Float32Array(n * 3), S = new Float32Array(n * 3); for (let i = 0; i < n; i++) { const a = r() * 6.283, q = 1.6 + (R - 1.6) * Math.sqrt(r()); P.set([Math.sin(a) * q, y0 + (y1 - y0) * Math.pow(r(), 1.6), Math.cos(a) * q], i * 3); S.set([r() * 6.283, 0.6 + r() * 0.9, r()], i * 3); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('aS', new THREE.BufferAttribute(S, 3)); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1, 0), R + 2);
+  const m = new THREE.ShaderMaterial({ uniforms: { uT: { value: 0 }, uScale: pointScale, uA: { value: 1 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `attribute vec3 aS; uniform float uT; uniform float uScale; varying float vA; void main(){ float t = uT * aS.y + aS.x; vec3 p = position + vec3(sin(t * 0.61) * 0.45 + sin(t * 1.7) * 0.10, sin(t * 0.83 + 1.3) * 0.20, cos(t * 0.52) * 0.45);
+      float c = fract(uT * 0.17 * aS.y + aS.z); vA = smoothstep(0.0, 0.05, c) * (1.0 - smoothstep(0.10, 0.26, c)); vec4 mv = modelViewMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * mv; gl_PointSize = clamp(uScale * 0.075 / -mv.z, 2.0, 40.0); }`,
+    fragmentShader: `uniform float uA; varying float vA; void main(){ float d = length(gl_PointCoord - 0.5) * 2.0; float a = (exp(-d * d * 22.0) + 0.30 * exp(-d * d * 4.5)) * vA * uA; if (a < 0.004) discard; gl_FragColor = vec4(vec3(0.86, 1.0, 0.38) * a, a); }` });
+  const o = new THREE.Points(g, m); o.renderOrder = 22; return o;
+}
+// ---- building a place: out of your scenery and props where it can, facing you as you stand. x to your right, -z ahead of you, your feet at 0
+function hvInst(g, set, kind, list) {      // your model (or its stand-in), as many as there are places for it, one draw a part
+  const tpl = tplFor(set, kind), mats = list.map(p => new THREE.Matrix4().compose(new THREE.Vector3(p[0], p[4] || 0, p[1]), new THREE.Quaternion().setFromEuler(new THREE.Euler(p[5] || 0, p[2] || 0, p[6] || 0, 'YXZ')), new THREE.Vector3().setScalar(p[3] || 1)));
+  for (const pt of tpl.parts) { const im = new THREE.InstancedMesh(pt.geo, pt.mat, mats.length); mats.forEach((m, i) => im.setMatrixAt(i, m)); im.computeBoundingSphere(); im.userData.shared = true; g.add(im); }
+  if (tpl.words && set === 'scene' && kind !== 'sign') for (const m of mats) { const wm = wordsMesh(tpl.words, tpl.ink); wm.matrixAutoUpdate = false; wm.matrix.copy(m); g.add(wm); }
+  return { tpl, mats };
+}
+function hvBottles(g, trees) {             // a blue bottle over every branch end
+  const T = hvInst(g, 'props', 'bottletree', trees), b = tplFor('props', 'bottle'), M = [], q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1);
+  T.mats.forEach((m, i) => { const yaw = trees[i][2] || 0; for (const v of T.tpl.pts.tips || []) { const d = new THREE.Vector3(v.x, 0, v.z).normalize().multiplyScalar(Math.cos(0.72)).setY(Math.sin(0.72)).normalize().applyAxisAngle(UP, yaw), at = v.clone().applyMatrix4(m).addScaledVector(d, 0.21); M.push(new THREE.Matrix4().compose(at, q.setFromUnitVectors(UP, d.clone().negate()).clone(), one)); } });
+  for (const pt of b.parts) { const im = new THREE.InstancedMesh(pt.geo, pt.mat, M.length); M.forEach((m, i) => im.setMatrixAt(i, m)); im.computeBoundingSphere(); im.userData.shared = true; g.add(im); }
+  return trees.map(t => { const s = new THREE.Sprite(hvBlueMat()); s.position.set(t[0], 1.45, t[1]); s.scale.setScalar(2.1); g.add(s); return s; });
+}
+function hvFloor(g, kind, R, z, op) {
+  const m = new THREE.Mesh(new THREE.CircleGeometry(R, 56), new THREE.MeshLambertMaterial({ map: hvGroundTex(kind), transparent: true, opacity: op, depthWrite: false })); m.rotation.x = -Math.PI / 2; m.position.set(0, 0.0035, z); m.renderOrder = -1; g.add(m); return m;
+}
+function hvQuilt(g, x0, z0, x1, z1, y, list, drop = 1.55) {       // quilts pegged along a line between two poles; returns them, to be stirred by the air
+  const out = [], L = Math.hypot(x1 - x0, z1 - z0), yaw = Math.atan2(-(z1 - z0), x1 - x0), n = list.length, w = Math.min(1.45, (L - 0.3) / n - 0.10), at = f => y - 0.16 * 4 * f * (1 - f);
+  g.add(hvPart([wStick([x0, 0, z0], [x0 + 0.02, y + 0.10, z0], 0.040, 0.030, 0x6e6252, 8), wStick([x1, 0, z1], [x1 - 0.03, y + 0.10, z1], 0.040, 0.030, 0x6e6252, 8)], 91));
+  const pts = []; for (let i = 0; i <= 24; i++) { const f = i / 24; pts.push(new THREE.Vector3(x0 + (x1 - x0) * f, at(f), z0 + (z1 - z0) * f)); } g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 30, 0.005, 5), wMat0(0xb8a888)));
+  list.forEach((seed, i) => {
+    const f = (0.15 + (i + 0.5) * (L - 0.3) / n) / L, geo = new THREE.PlaneGeometry(w, drop, 18, 12), P = geo.attributes.position, hw = w / 2 / L, y0 = at(f);
+    for (let k = 0; k < P.count; k++) { const u = P.getX(k) / w, v = 0.5 - P.getY(k) / drop, sag = at(f + u * 2 * hw) - y0; P.setXYZ(k, P.getX(k) * (1 - 0.035 * v), sag * (1 - v * 0.5) - v * drop, (Math.sin(u * 15 + seed) * 0.034 + Math.sin(u * 7.3 + seed * 2) * 0.030) * (0.25 + v)); }
+    geo.computeVertexNormals(); const h = new THREE.Group(); h.position.set(x0 + (x1 - x0) * f, y0, z0 + (z1 - z0) * f); h.rotation.y = yaw; const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: hvQuiltTex(seed), side: THREE.DoubleSide })); h.add(m); g.add(h); out.push({ m, ph: seed });
+    g.add(hvPart([-0.36, 0, 0.36].map(u => { const F = f + u * 2 * hw; return wp(wBox(0.016, 0.075, 0.022), 0xc9a870, [x0 + (x1 - x0) * F, at(F) - 0.012, z0 + (z1 - z0) * F], [0, yaw, 0]); }), 92 + i));
+  });
+  return out;
+}
+function hvLantern(H, g, x, y, z, s = 1, hook) {       // your lantern, lit. hook: hung from a bent iron rod in the ground
+  const t = tplFor('props', 'lantern'), o = new THREE.Group(); o.position.set(x, y, z); o.scale.setScalar(s); for (const pt of t.parts) { const m = new THREE.Mesh(pt.geo, pt.mat); m.userData.shared = true; m.position.y = -t.box.max.y; o.add(m); }
+  const f = (t.pts.flame ? t.pts.flame[0] : new THREE.Vector3(0, t.size.y * 0.4, 0)).clone(); f.y -= t.box.max.y; const fl = new THREE.Sprite(flameMat), ha = new THREE.Sprite(haloMat); const nr = new THREE.Vector3(-x, 0, -z).normalize().multiplyScalar(0.075); fl.position.copy(f).add(nr); ha.position.copy(f).add(nr); fl.renderOrder = 23; fl.scale.set(0.050, 0.085, 1); ha.scale.setScalar(1.25); o.add(fl, ha); g.add(o); H.lamps.push({ o, fl, ha, ph: x * 3 + z }); 
+  if (hook) { const d = hook * 0.17; g.add(hvPart([wp(wLimb([[x + d, 0, z], [x + d, y * 0.6, z], [x + d, y + 0.13, z], [x + d * 0.6, y + 0.24, z], [x + d * 0.08, y + 0.20, z], [x - d * 0.05, y + 0.045, z], [x + d * 0.08, y + 0.004, z]], [0.011, 0.011, 0.011, 0.010, 0.009, 0.008, 0.006], { n: 34, rs: 7 }), 0x2a2522)], 95)); }
+  return o;
+}
+function hvCandle(H, g, x, y, z, h) { g.add(hvPart([wp(wCyl(0.014, 0.017, h, 10), 0xeee0bc, [x, y + h / 2, z]), wp(wCyl(0.032, 0.026, 0.010, 14), 0x8a6a44, [x, y + 0.005, z]), wp(wCyl(0.0012, 0.0012, 0.012, 4), 0x1b1410, [x, y + h + 0.005, z])], 96)); const f = new THREE.Sprite(flameMat), a = new THREE.Sprite(haloMat); f.position.set(x, y + h + 0.026, z); a.position.copy(f.position); f.scale.set(0.022, 0.044, 1); a.scale.setScalar(0.42); f.renderOrder = 23; g.add(f, a); H.lamps.push({ fl: f, ha: a, ph: x * 9, small: true }); }
+const HV_WHO = {}, hvWho = k => HV_WHO[k] || (HV_WHO[k] = k === 'rabbit' ? buildRabbit() : buildCooter());
+const HV_STALL = { w: 1.86, z: -1.27, y: 0.80, goods: [-0.62, -0.31, 0, 0.31, 0.62] };        // the counter you're served across
+
+function buildHaven(place, vr) {
+  const H = { place, vr, g: new THREE.Group(), stall: new THREE.Group(), lamps: [], quilts: [], hang: [], fire: null, light: null }, g = H.g, S = H.stall, W = HV_STALL; H.g.add(S);
+  if (place === 'yard') {
+    H.floor = hvFloor(g, 'yard', vr ? 6.4 : 2.7, vr ? -2.4 : -1.0, vr ? 0.96 : 0.80);
+    // the table: planks on sawn stumps, an indigo runner down the middle, a sweetgrass basket at each end
+    const zig = []; for (let i = 0; i < 22; i++) { const x = -0.80 + i * 1.60 / 21; zig.push(wp(wCone(0.042, 0.055, 3), i % 2 ? 0xe6d8b4 : 0x33557c, [x, W.y - 0.175, W.z + 0.237], [Math.PI, 0, 0], [1, 1, 0.16])); }
+    S.add(hvPart([...[-0.155, 0, 0.155].map((z, i) => wp(wBox(W.w, 0.036, 0.150), [0x8a6a4a, 0x7b5d40, 0x92714f][i], [0, W.y - 0.020, W.z + z], [0, (i - 1) * 0.004, 0])), ...[-0.68, 0.68].flatMap(x => [wp(wCyl(0.165, 0.185, W.y - 0.04, 14), 0x5e4632, [x, (W.y - 0.04) / 2, W.z]), wp(wCyl(0.168, 0.168, 0.006, 14), 0xa8855c, [x, W.y - 0.042, W.z])]),
+      wp(wBox(1.62, 0.006, 0.475), 0x33557c, [0, W.y + 0.001, W.z]), wp(wBox(1.62, 0.150, 0.006), 0x2f4f74, [0, W.y - 0.074, W.z + 0.237]), wp(wBox(1.62, 0.013, 0.008), 0xe6d8b4, [0, W.y - 0.118, W.z + 0.238]), wp(wBox(1.62, 0.013, 0.008), 0xc08a2e, [0, W.y - 0.092, W.z + 0.238]), ...zig,
+      ...[-0.845, 0.845].flatMap((x, k) => [...hvCoil(0.052, 0.078, 0.008, 0.060, 6), ...hvCoil(0.078, 0.072, 0.066, 0.078, 2)].map(p => ({ ...p, p: [p.p[0] + x, p.p[1] + W.y, p.p[2] + W.z + 0.06] })).concat(k ? [0, 1, 2, 3, 4].map(i => wp(wSph(0.026, 9, 7), [0xc8772e, 0xb85a2a, 0xd08a38][i % 3], [x + Math.sin(i * 1.26) * 0.033, W.y + 0.066 + (i % 2) * 0.012, W.z + 0.06 + Math.cos(i * 1.26) * 0.033])) : [0, 1, 2, 3, 4, 5].map(i => wp(wLimb([[x - 0.035 + i * 0.014, W.y + 0.05, W.z + 0.06], [x - 0.05 + i * 0.020, W.y + 0.13, W.z + 0.05], [x - 0.075 + i * 0.030, W.y + 0.185, W.z + 0.055]], [0.004, 0.0085, 0.002], { n: 6, rs: 5 }), i % 2 ? 0x6e7f52 : 0x8a9464))))], 101));
+    hvCandle(H, S, -0.79, W.y + 0.004, W.z - 0.165, 0.13); hvCandle(H, S, -0.735, W.y + 0.004, W.z - 0.185, 0.075); hvCandle(H, S, 0.79, W.y + 0.004, W.z - 0.165, 0.10);
+    hvLantern(H, g, -1.42, 1.46, -1.78, 1.05, -1); hvLantern(H, g, 1.42, 1.52, -1.86, 1.05, 1);
+    H.who = hvWho('cooter'); H.who.root.position.set(0, 0.17, -2.10); H.who.root.scale.setScalar(1.14); H.light = [0.0, 1.85, -0.80]; H.light2 = vr ? [-0.6, 2.2, -5.9] : [0, 1.75, -2.55]; H.glow2 = vr ? 9 : 2.6;
+    g.add(hvPart([...[-0.36, -0.12, 0.12, 0.36].map((z, i) => wp(wBox(1.30, 0.045, 0.225), [0x6e543a, 0x7b5f42, 0x674d35, 0x755a3e][i], [0, 0.146, -2.10 + z], [0, (i % 2 - 0.5) * 0.008, 0])), wp(wBox(1.22, 0.125, 0.80), 0x3a2c20, [0, 0.062, -2.10])], 98));      // a low step of planks under his rocker
+    if (vr) {
+      const hs = hvInst(g, 'scene', 'house', [[-0.7, -10.3, 0.05]]); if (hs.tpl.pts.window) { const h = new THREE.Sprite(haloMat); h.position.copy(hs.tpl.pts.window[0]).applyMatrix4(hs.mats[0]); h.scale.setScalar(2.6); g.add(h); } hvLantern(H, g, -0.30, 2.62, -6.85, 1.25);
+      hvInst(g, 'scene', 'oak', [[7.4, -8.4, 0.4, 0.98], [-9.2, -6.6, 2.2, 1.06], [-8.4, 8.2, 4.0, 0.9]]); hvInst(g, 'scene', 'cypress', [[12.5, -15, 1.2, 1.1], [-14, -14.5, 2.6, 1.0], [11.5, 6.5, 0.2, 0.9]]); hvInst(g, 'scene', 'pump', [[-4.35, -2.7, 1.1]]);
+      H.blue = hvBottles(g, [[-3.15, -3.6, 0.4], [2.95, -4.2, 2.1], [-4.6, 0.2, 1.3], [4.35, 1.0, 3.4]]); hvInst(g, 'scene', 'fence', [100, 122, 144, 166, 200, 222, 244, 266].map(d => { const a = d * Math.PI / 180, r = 6.9; return [Math.sin(a) * r, -Math.cos(a) * r, -a]; }));
+      hvInst(g, 'scene', 'corn', Array.from({ length: 13 }, (_, i) => { const a = (112 + i * 11.5) * Math.PI / 180, r = 9.3 + (i * 37 % 11) * 0.16; return [Math.sin(a) * r, -Math.cos(a) * r, i * 1.7, 0.9 + (i % 4) * 0.08]; }));
+      H.quilts = [...hvQuilt(g, 2.35, -6.0, 6.0, -3.7, 2.02, [21, 34, 55]), ...hvQuilt(g, -6.3, -3.9, -3.9, -6.2, 1.98, [13, 89])];
+      hvInst(g, 'props', 'jug', [[-1.28, -2.30, 0.5], [-1.60, -1.98, 2.1, 0.85], [1.98, -2.35, 4.0]]); hvInst(g, 'props', 'sack', [[2.02, -2.85, 0.3, 0.85]]); hvInst(g, 'props', 'crate', [[1.42, -2.72, -0.3]]); hvInst(g, 'props', 'facejug', [[1.42, -2.72, -0.35, 1, 0.385]]); hvInst(g, 'props', 'mailbox', [[4.9, 4.2, -2.3]]);
+      const b = hvBoard(1.30, 0.42, 31, [['ROOTS & REMEDIES', 0.30, 0.34, '#e8dcc0'], ['REST YOUR FEET', 0.74, 0.26, '#a8dcd2']]); b.position.set(-1.42, 1.60, -3.05); b.rotation.set(0, 0.42, 0.03); g.add(b, hvPart([wStick([-1.46, 0, -3.13], [-1.43, 1.90, -3.10], 0.036, 0.030, 0x5a4a3a, 8)], 97));
+      H.bugs = hvBugs(64, 9.5, 0.35, 2.6, 7); g.add(H.bugs);
+    } else {
+      H.blue = hvBottles(g, [[-2.15, -2.75, 0.4], [2.15, -2.85, 2.1]]); H.quilts = hvQuilt(g, -1.72, -3.15, 1.72, -3.15, 1.98, [21, 34]); hvInst(g, 'props', 'jug', [[-1.35, -2.35, 0.5]]); H.bugs = hvBugs(26, 3.4, 0.4, 2.0, 7); g.add(H.bugs);
+    }
+  } else {
+    H.floor = hvFloor(g, 'store', vr ? 7.0 : 2.7, vr ? -2.6 : -1.0, vr ? 0.95 : 0.75);
+    const rug = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 1.25), new THREE.MeshLambertMaterial({ map: hvQuiltTex(144), transparent: true, opacity: vr ? 1 : 0.95 })); rug.rotation.set(-Math.PI / 2, 0, 0.09); rug.position.set(0.02, 0.0075, -0.12); g.add(rug);
+    // the counter: planks across his crates
+    const ck = tplFor('props', 'crate'), ch = ck.size.y, k = (W.y - 0.045) / (2 * ch); hvInst(S, 'props', 'crate', [-0.66, 0.66].flatMap(x => [[x, W.z, 0.03, k], [x + 0.015, W.z, Math.PI - 0.05, k, ch * k]]));
+    S.add(hvPart([-0.158, 0, 0.158].map((z, i) => wp(wBox(W.w + (i - 1) * 0.03, 0.040, 0.152), [0x7d5f42, 0x8c6b4a, 0x745639][i], [(i - 1) * 0.012, W.y - 0.021, W.z + z], [0, (i - 1) * 0.006, 0])), 102));
+    S.add(hvPart([wp(wCyl(0.040, 0.044, 0.105, 14), 0x8d9296, [0.850, W.y + 0.053, W.z + 0.055]), wp(wTorus(0.040, 0.004, Math.PI * 2, 5, 16), 0x6e7276, [0.850, W.y + 0.105, W.z + 0.055], [Math.PI / 2, 0, 0]), ...[0, 1, 2, 3, 4].map(i => wp(wLimb([[0.850 + Math.sin(i * 1.3) * 0.016, W.y + 0.07, W.z + 0.055 + Math.cos(i * 1.3) * 0.016], [0.850 + Math.sin(i * 1.3) * 0.036, W.y + 0.215, W.z + 0.055 + Math.cos(i * 1.3) * 0.030]], [0.0062, 0.0058], { n: 3, rs: 6 }), i % 2 ? 0xc83a3a : 0xefe3c8)),       // a tin of peppermint sticks
+      wp(wCyl(0.062, 0.062, 0.010, 18), 0x8a6a3a, [-0.850, W.y + 0.006, W.z + 0.03]), wp(wCyl(0.006, 0.006, 0.19, 7), 0xb48c3c, [-0.850, W.y + 0.10, W.z + 0.03]), wp(wBox(0.19, 0.006, 0.008), 0xb48c3c, [-0.850, W.y + 0.192, W.z + 0.03], [0, 0.3, 0.10]), ...[-1, 1].flatMap(s => { const x = -0.850 + s * 0.090, y = W.y + 0.192 + s * 0.009, z = W.z + 0.03 - s * 0.027; return [wStick([x, y, z], [x - 0.026, y - 0.075, z], 0.001, 0.001, 0xb48c3c, 4), wStick([x, y, z], [x + 0.026, y - 0.075, z], 0.001, 0.001, 0xb48c3c, 4), wp(wLathe([[0, 0], [0.034, 0.004], [0.041, 0.013]], 16), 0xc9a050, [x, y - 0.087, z])]; })], 103));      // his scales
+    H.who = hvWho('rabbit'); H.who.root.position.set(0, 0, -1.98); H.who.root.scale.setScalar(1.10); H.light = [0.0, 1.50, -0.70]; H.glow2 = vr ? 7.5 : 3;
+    // the truck, side on behind him, loaded to the boards
+    const ty = Math.PI / 2 - 0.06, tx = 0.55, tz = -3.95; hvInst(g, 'scene', 'truck', [[tx, tz, ty]]); const bed = (l, w) => [tx + Math.sin(ty) * l + Math.cos(ty) * w, tz + Math.cos(ty) * l - Math.sin(ty) * w];
+    const B = [[-1.15, -0.35], [-1.70, 0.30], [-0.75, 0.32]].map(([l, w], i) => [...bed(l, w), i * 1.3, 1.05, 0.72]); hvInst(g, 'props', 'crate', [...B, [...bed(-1.40, 0.02), 0.7, 0.95, 1.13]]); hvInst(g, 'props', 'sack', [[...bed(-1.75, -0.45), 1.0, 0.95, 0.72], [...bed(-0.55, -0.40), 2.4, 0.85, 0.72]]); hvInst(g, 'props', 'jug', [[...bed(-0.80, 0.34), 1.0, 1, 1.13], [...bed(-1.12, -0.30), 2.2, 0.9, 1.13]]);
+    // a striped awning off the side of it, over the pair of you, with the odds and ends hung along the front
+    const aw = new THREE.PlaneGeometry(3.5, 1.95, 22, 10), P = aw.attributes.position; for (let i = 0; i < P.count; i++) { const u = P.getX(i) / 3.5, v = P.getY(i) / 1.95 + 0.5; P.setXYZ(i, P.getX(i), lerp(2.20, 2.42, v) - 0.13 * (1 - 4 * u * u) * Math.sin(v * Math.PI) - 0.03 * Math.abs(Math.sin(u * 12)) * (1 - v), lerp(-1.02, -3.02, v)); } aw.computeVertexNormals(); g.add(new THREE.Mesh(aw, new THREE.MeshLambertMaterial({ map: hvStripeTex(), side: THREE.DoubleSide, emissive: 0x1a120a })));
+    const val = Array.from({ length: 15 }, (_, i) => wp(wCyl(0.117, 0.117, 0.010, 10, 0, Math.PI), i % 2 ? 0xdccba4 : 0x7e2c26, [-1.64 + i * 0.234, 2.192, -1.02], [-Math.PI / 2, 0, 0], [1, 1, 1.05])); g.add(hvPart([...val, ...[-1.72, 1.72].flatMap(x => [wStick([x, 0, -1.04], [x, 2.24, -1.02], 0.028, 0.024, 0x6b563e, 8), wStick([x, 0, -3.05], [x, 2.44, -3.02], 0.028, 0.024, 0x6b563e, 8)]), wp(wCyl(0.018, 0.018, 3.5, 8), 0x6b563e, [0, 2.205, -1.02], [0, 0, Math.PI / 2])], 104));
+    const pan = (r, len) => { const o = new THREE.Group(); o.add(hvPart([wp(wCyl(r, r * 0.86, 0.035, 18), 0x2a2826, [0, -len - r, 0], [Math.PI / 2, 0, 0]), wp(wCyl(r * 0.90, r * 0.90, 0.004, 18), 0x3c3936, [0, -len - r, 0.0165], [Math.PI / 2, 0, 0]), wp(wBox(0.018, len, 0.008), 0x2a2826, [0, -len / 2, 0])], 105)); return o; };
+    const hang = (o, x) => { o.position.set(x, 2.18, -1.05); g.add(o); H.hang.push({ o, ph: x * 5 }); }; hang(pan(0.105, 0.16), -1.36); hang(pan(0.080, 0.13), -1.12); { const t = tplFor('props', 'gourd'); for (const x of [1.14, 1.40]) { const o = new THREE.Group(); for (const pt of t.parts) { const m = new THREE.Mesh(pt.geo, pt.mat); m.userData.shared = true; m.position.y = -t.box.max.y; o.add(m); } o.rotation.y = x * 4; hang(o, x); } }
+    hvLantern(H, g, -0.88, 2.12, -1.10, 1.0); hvLantern(H, g, 0.88, 2.12, -1.10, 1.0);
+    const b = hvBoard(1.34, 0.29, 32, [["BUH RABBIT'S ROLLING STORE", 0.40, 0.46, '#f0d9a0'], ['NO CREDIT  ·  NO HAINTS', 0.80, 0.25, '#d8574c']], { wood: [74, 52, 38] }); b.position.set(0, 1.985, -1.06); b.rotation.x = 0.16; g.add(b, hvPart([-0.52, 0.52].map(x => wStick([x, 2.12, -1.05], [x, 2.20, -1.03], 0.004, 0.004, 0x2a2522, 5)), 99));
+    const bb = vr ? [-2.75, -2.35] : [-2.0, -1.9], br = hvInst(g, 'scene', 'burnbarrel', [[...bb, 0.6]]), f = (br.tpl.pts.fire ? br.tpl.pts.fire[0] : new THREE.Vector3(0, 0.9, 0)).clone().applyMatrix4(br.mats[0]); H.fire = { at: f, sprites: [0, 1, 2].map(() => { const s = new THREE.Sprite(flameMat); s.position.copy(f); s.renderOrder = 23; g.add(s); return s; }), halo: new THREE.Sprite(haloMat), ember: 0 }; H.fire.halo.position.copy(f).setY(f.y + 0.1); H.fire.halo.scale.setScalar(2.6); g.add(H.fire.halo); H.light2 = [f.x, f.y + 0.4, f.z];
+    if (vr) {
+      hvInst(g, 'scene', 'track', Array.from({ length: 15 }, (_, i) => [-28 + i * 4, -9.4, 0])); hvInst(g, 'scene', 'crossbuck', [[4.9, -7.7, -0.5]]); hvInst(g, 'scene', 'oak', [[-7.6, -6.9, 0.9, 1.06], [10.8, 5.4, 3.1, 1.0]]); hvInst(g, 'scene', 'cypress', [[9.8, -13.2, 1.2, 1.1], [-13.5, -13.8, 2.6, 1.15], [2.6, -16.5, 0.4, 0.95], [-10.8, 5.5, 5.0, 0.9]]);
+      hvInst(g, 'scene', 'signpost', [[3.75, -2.6, -0.5]]); hvInst(g, 'scene', 'fence', [[-5.9, 1.4, Math.PI / 2 + 0.1], [-5.6, 4.4, Math.PI / 2 - 0.1], [5.7, 1.2, Math.PI / 2 - 0.1], [6.0, 4.2, Math.PI / 2 + 0.05], [-2.9, 6.6, 0.06], [2.9, 6.7, -0.05]]);
+      hvInst(g, 'scene', 'corn', Array.from({ length: 14 }, (_, i) => { const s = i % 2 ? 1 : -1; return [s * (8.0 + (i * 29 % 7) * 0.42), -2.4 + (i >> 1) * 1.35 + (i * 17 % 5) * 0.18, i * 1.7, 0.9 + (i % 4) * 0.08]; }));
+      hvInst(g, 'props', 'crate', [[2.05, -2.55, 0.3], [2.18, -2.50, 1.7, 0.92, 0.375], [2.62, -2.2, 0.9]]); hvInst(g, 'props', 'sack', [[-1.98, -2.80, 0.4], [-1.62, -2.95, 2.0, 0.9]]); hvInst(g, 'props', 'jug', [[2.62, -2.2, 0.4, 1, 0.385], [2.25, -1.95, 2.4]]); H.bugs = hvBugs(56, 10, 0.35, 2.4, 9); g.add(H.bugs);
+    } else { H.bugs = hvBugs(22, 3.4, 0.4, 2.0, 9); g.add(H.bugs); }
+  }
+  g.add(H.who.root); g.visible = false; return H;
+}
+// ---------------------------------------------------------------- SOLACE: two quiet places on the road, and somebody there to trade with
+// Once a night for certain, and three nights in ten a second time, the cage doesn't let you out at a fight. Nothing gives it away: the shaft
+// says WAVE like it always does. The place takes that wave's quarter of an hour, and the card you rode down for is still yours when you go.
+// THE SWEPT YARD is Buh Cooter's, THE ROLLING STORE is Buh Rabbit's. Both sell blessings with no curse on them, abilities, techniques and a
+// hot bowl for your soul. Nothing with teeth can find you there, nobody hurries you, and your guns keep quiet.
+const HAVEN = {
+  from: 3,                            // never before this wave: you'd have nothing in your pocket
+  twice: 0.30,                        // the odds of a second one the same night (always the other place)
+  apart: 3,                           // two of them are at least this many waves apart
+  heal: 50, bowls: 2,                 // soul in a bowl (whatever you can't hold goes in your jar), and how many there are
+  price: { start: 16, step: 9 },      // what a blessing costs at wave 3, and how much dearer it gets every wave after that
+  times: { bless: 1, abil: 1.25, tech: 1.5, bowl: 0.6 },      // what the rest cost next to a blessing
+};
+const HV_PLACE = {
+  yard:  { name: 'THE SWEPT YARD', sub: 'NOTHING DEAD WALKS ON SWEPT GROUND', color: PAL.haint, who: 'BUH COOTER', id: 'cooter' },
+  store: { name: 'THE ROLLING STORE', sub: 'NOTHING WITH TEETH KNOWS THIS ROAD', color: PAL.whiskey, who: 'BUH RABBIT', id: 'rabbit' },
+};
+const HV_TALK = {                     // what they say. A file of the same name in audio/voice (rabbit-hello.mp3 ...) speaks it; till then one hums on a harp and the other blows a jug
+  'cooter-hello': 'Sit a spell. Nothing dead walks on a swept yard.', 'cooter-hello-2': 'There you are. Took your time about it. Good.', 'cooter-buy': 'Mm-hm. That one will look after you.', 'cooter-buy-2': 'Carry it careful.', 'cooter-food': 'Slow down, now. Taste it.',
+  'cooter-poor': "It'll keep. So will I.", 'cooter-idle': 'I beat that rabbit in a race once. Walked the whole way.', 'cooter-idle-2': 'Listen. Not one howl.', 'cooter-idle-3': 'Every one of those bottles has got a haint in it. Leave them be.', 'cooter-bye': "Go slow. You'll get there.", 'cooter-bye-2': "Mind the steps. There's worse than me out there.",
+  'rabbit-hello': "Well now! A live one. Come on up, my prices don't bite.", 'rabbit-hello-2': 'Easy, friend. Nothing with teeth can find this road.', 'rabbit-buy': "Sold! And no bringing it back.", 'rabbit-buy-2': 'Good eye. That one has some kick to it.', 'rabbit-food': 'Eat! You look like the road has been chewing on you.',
+  'rabbit-poor': "That pocket's light. I can hear it from here.", 'rabbit-idle': "I can outrun anything on this road. Except what I owe.", 'rabbit-idle-2': "That turtle cheated. Ask anybody but him.", 'rabbit-idle-3': 'Everything on this truck fell off another truck.', 'rabbit-bye': 'Mind the road, now. It sure minds you.', 'rabbit-bye-2': 'Come back with more nickels! Come back, anyhow.',
+};
+for (const id of Object.keys(HV_TALK)) VLINES[id] = { pri: 5, cool: 0, devil: true, extra: true };       // (numbered lines, not takes; and nobody's told they're missing)
+const haven = { H: null, sets: {}, warm: 0 }, hvHere = () => !!haven.H && !cage.hidPortals;       // hvHere: you can see it (never while the cage's walls are up, so nothing you're wearing tells on it)
+
+// ---- when
+const HV_TRY = /[?&]quiet\b/.test(location.search);       // for trying them out: put ?quiet on the end of the page's address and they come at waves 2 and 4, with money in your pocket
+function planHavens() {              // dealt when the night starts, and kept quiet
+  if (HV_TRY) return shuffle(['yard', 'store']).map((place, i) => ({ at: 2 + i * 2, place }));
+  const W = []; for (let n = HAVEN.from; n < LAST_WAVE; n++) if (!AREA1[n].boss) W.push(n);       // any fight from the third on, bar the bosses
+  const a = W[(Math.random() * W.length) | 0], out = [a], far = W.filter(n => Math.abs(n - a) >= HAVEN.apart);
+  if (far.length && Math.random() < HAVEN.twice) out.push(far[(Math.random() * far.length) | 0]);
+  const pl = shuffle(['yard', 'store']); return out.sort((x, y) => x - y).map((at, i) => ({ at, place: pl[i] }));
+}
+function havenDue(n) {               // is it a quiet place down there, and not a fight? (put off if Raw Head's waiting, or if you've come straight from the juke joint)
+  const h = game.havens && game.havens[0]; return h && n >= h.at && n < LAST_WAVE && !waveConfig(n).boss ? h : null;
+}
+const HV_MET = { crawler: 'HELLHOUNDS', buzzard: 'BUZZARDS', hog: 'RAZORBACKS', brute: 'BUH BEAR', fox: 'BUH FOX', weevil: 'BOLL WEEVILS', painter: 'THE PAINTER' };
+function newFaces(n) {               // foes you'd have met by now, if a quiet place or Raw Head hadn't been in their way
+  const out = []; for (let k = 1; k <= n; k++) { const i = AREA1[k].intro; if (i && !(game.met && game.met[i])) out.push(i); } return out;
+}
+
+// ---- there and back, behind the cage's walls
+function havenGet(place) {
+  const vr = vrWorld(), key = place + (vr ? ':vr' : ':mr'); let H = haven.sets[key];
+  if (!H || H.sig !== WLOADED.length) { if (H) { if (H.who.root.parent) H.who.root.parent.remove(H.who.root); scene.remove(H.g); } H = haven.sets[key] = buildHaven(place, vr); H.sig = WLOADED.length; H.key = key; H.L = HV_PLACE[place]; H.say = canvasPlane(0.80, 0.27, 800, 270, 28, true); H.say.mesh.visible = false; H.g.add(H.say.mesh); scene.add(H.g); }
+  return H;
+}
+function havenRaise(hv) {
+  if (haven.H) havenLower();
+  const H = haven.H = havenGet(hv.place); hvFace(H); H.lit = 0; H.lamp = 0;
+  H.t = 0; H.talk = 0; H.idleAt = 11; H.last = ''; H.mood = 0; H.pose = null; H.poseT = 0; H.stall.visible = true; H.stall.scale.setScalar(1); H.y = clamp(head.pos.y - 0.82, 0.52, 0.80); H.stall.scale.y = H.y / HV_STALL.y; H.say.mesh.visible = false; H.blinkAt = 1; H.look = null; H.puff = 1.5;
+  H.was = { ring: ringGroup.visible, sky: skyLight.intensity, key: keyLight.intensity, skyC: skyLight.color.clone(), keyC: keyLight.color.clone() };
+  roads.visible = false; cage.hidRoads = false; scn.group.visible = false; if (backdrop.userData.poles) backdrop.userData.poles.visible = false;
+  for (let i = 0; i < 4; i++) { const p = portals[i]; p.target = 0; p.shown = false; p.soundAt = 0; p.open = 0; p.group.visible = false; game.active[i] = false; }      // the roads aren't there
+  pocketCoins(); clearHeaps(); debris.length = 0;
+}
+function hvFace(H) { H.g.position.set(feet.x, 0, feet.z); H.g.rotation.set(0, Math.atan2(-head.fwdFlat.x, -head.fwdFlat.z), 0); H.g.updateMatrixWorld(true); }      // round your feet, the stall in front of you whichever way you're looking when the walls drop
+const HV_SKY = new THREE.Color(0xaebfff), HV_KEY = new THREE.Color(0xb8c8ff);
+function hvLight(H) { const k = H.vr ? H.lit : 0, W = H.was; skyLight.intensity = W.sky + (1.35 - W.sky) * k; skyLight.color.copy(W.skyC).lerp(HV_SKY, k); keyLight.intensity = W.key + (0.75 - W.key) * k; keyLight.color.copy(W.keyC).lerp(HV_KEY, k); }
+function havenLower() {
+  const H = haven.H; if (!H) return; haven.H = null; H.g.visible = false; hvHush(H); if (game.state === 'haven') hud.mesh.visible = true; if (game.choice && game.choice.kind === 'haven') { hvPack(game.choice); destroyChoice(); }
+  roads.visible = true; ringGroup.visible = H.was.ring; scn.group.visible = true; if (backdrop.userData.poles) backdrop.userData.poles.visible = true;
+  H.lit = 0; hvLight(H); if (!(game.choice && game.choice.kind === 'cage')) cageLight.intensity = 0; fireLight.intensity = 0;
+  if (scn.fire) { fireLight.position.copy(scn.fire.at).setY(scn.fire.at.y + 0.35); if (amb.loops['amb-fire']) setPanner(amb.loops['amb-fire'].pan, scn.fire.at); }
+}
+
+// ---- the stall
+const havenPrice = type => Math.round((HAVEN.price.start + HAVEN.price.step * Math.max(0, game.wave - HAVEN.from)) * HAVEN.times[type]);
+function havenStock() {              // two blessings (of different kinds if there are any), an ability, a technique, and supper
+  const one = a => a.length ? a[(Math.random() * a.length) | 0] : null, out = [], B = shuffle(BLESS.filter(b => bl(b.id) < DECK.maxStack && !cu(b.id + '_c'))), b0 = B[0], b1 = b0 && (B.find(b => b.cat !== b0.cat) || B[1]);
+  const stuns = ab('a_throw') || ab('a_throwlighter') || ab('a_throwjar') || lv('tusk') > 0, A = one(ABIL.filter(a => !ab(a.id) && (a.id !== 'a_buck' || stuns))), T = one(TECH.filter(t => !te(t.id)));       // GUN BUCK's no use till you can stun something
+  for (const [type, x] of [['bless', b0], ['abil', A], ['bowl', null], ['tech', T], ['bless', b1]]) if (x || type === 'bowl') out.push({ type, x, cat: x ? x.cat : 'health', price: havenPrice(type), left: type === 'bowl' ? HAVEN.bowls : 1 });
+  return out;
+}
+function stallInfo(it) {              // what its card says right now
+  const N = game.nickels, short = it.price - N, gone = it.left <= 0;
+  if (it.type === 'bowl') {
+    const room = stat.maxHP() - game.hp + stat.teaCap() - game.tea, full = room < 1;
+    return { head: 'SUPPER', icon: 'plate', ink: '#8c2424', title: 'RED RICE', lines: [`+${HAVEN.heal} SOUL, HERE AND NOW`, 'THE REST GOES IN YOUR JAR'], tag: gone ? '' : it.left > 1 ? `${it.left} BOWLS LEFT` : 'LAST BOWL', note: gone ? "POT'S EMPTY" : full ? "YOU'RE FULL UP" : short > 0 ? `${short}¢ SHORT` : 'PULL THE TRIGGER', ok: !gone && !full && short <= 0, gone };
+  }
+  const C = CATS[it.cat], x = it.x, L = it.type === 'bless' ? (it.L = it.L || bl(x.id) + 1) : 0, kind = { bless: 'BLESSING', abil: 'ABILITY', tech: 'TECHNIQUE' }[it.type];
+  return { head: `${C.name} · ${kind}`, icon: it.cat, ink: C.ink, title: x.name + (L > 1 ? ' ' + ROMAN[L] : ''), lines: x.lines, tag: it.type === 'bless' ? 'NO CURSE ON IT' : '', note: gone ? 'YOURS' : short > 0 ? `${short}¢ SHORT` : 'PULL THE TRIGGER', ok: !gone && short <= 0, gone };
+}
+function drawStall(it) {              // a small bill stood up behind each thing: big enough to read from where you're standing, the price biggest of all
+  const I = stallInfo(it), key = JSON.stringify(I) + (it.hover ? 1 : 0); if (key === it.key) return; it.key = key;
+  const c = it.cp.ctx, W = 512, H = 704, hot = it.hover && I.ok, dim = !I.ok && !I.gone; c.clearRect(0, 0, W, H);
+  paperRect(c, 8, 8, W - 16, H - 16, (it.x ? it.x.id.length : 4) * 31 + 5, hot ? 0.36 : 0.5); rules(c, 8, 8, W - 16, H - 16, hot ? PAL.ox : PAL.ink, 14, hot ? 8 : 4);
+  c.fillStyle = I.ink; c.fillRect(40, 40, W - 80, 66); c.textAlign = 'center'; c.textBaseline = 'middle'; fitFont(c, I.head, 900, 40, W - 110); c.fillStyle = PAL.cream; c.fillText(I.head, W / 2, 75);
+  drawIcon(c, I.icon, 128, 200, 124, I.ink); fitFont(c, it.price + '¢', 900, 118, 250); pressText(c, it.price + '¢', 336, 204, I.gone ? 'rgba(27,20,16,0.35)' : dim ? '#8a6a5a' : PAL.ox, 'rgba(27,20,16,0.4)', 3);
+  fitFont(c, I.title, 900, 64, W - 76); pressText(c, I.title, W / 2, 330, PAL.ink, I.ink, 3);
+  I.lines.forEach((ln, i) => { fitFont(c, ln, i ? 900 : 700, i ? 42 : 36, W - 76); c.fillStyle = i ? I.ink : PAL.ink; c.fillText(ln, W / 2, 412 + i * 58); });
+  if (I.tag) { fitFont(c, I.tag, 400, 32, W - 90); c.fillStyle = it.type === 'bless' ? '#4c6a2c' : PAL.sepia; c.fillText(I.tag, W / 2, 544); }
+  if (!I.ok || it.hover) { fitFont(c, I.note, 900, 40, W - 90); c.fillStyle = hot ? PAL.ox : 'rgba(27,20,16,0.55)'; c.fillText(I.note, W / 2, 630); }
+  if (I.gone) { c.fillStyle = 'rgba(206,190,156,0.62)'; c.fillRect(26, 112, W - 52, H - 140); } if (I.gone) stamp(c, it.type === 'bowl' ? 'ALL GONE' : 'SOLD', W / 2, 352, it.type === 'bowl' ? 74 : 116, PAL.ox, -0.2); it.cp.tex.needsUpdate = true;
+}
+function drawWayOut(it) {             // the board by the gate
+  const k = it.hover ? 1 : 0; if (it.key === k) return; it.key = k; const c = it.cp.ctx, W = 768, H = 320; c.clearRect(0, 0, W, H); const R = rng(44);
+  c.beginPath(); c.moveTo(14, 40); c.lineTo(W - 120, 34); c.lineTo(W - 14, H / 2); c.lineTo(W - 120, H - 36); c.lineTo(14, H - 44); c.lineTo(54, H / 2); c.closePath(); c.save(); c.clip();
+  for (let i = 0; i < 4; i++) { const b = (k ? 1.25 : 1) * (0.85 + R() * 0.25); c.fillStyle = `rgb(${104 * b | 0},${76 * b | 0},${50 * b | 0})`; c.fillRect(0, i * H / 4, W, H / 4 - 3); for (let q = 0; q < 9; q++) { c.strokeStyle = 'rgba(24,14,8,0.22)'; c.lineWidth = 1.5; const y = (i + R()) * H / 4; c.beginPath(); c.moveTo(0, y); c.lineTo(W, y + R() * 8 - 4); c.stroke(); } } c.restore();
+  c.strokeStyle = k ? PAL.whiskey : 'rgba(20,12,8,0.8)'; c.lineWidth = k ? 10 : 6; c.stroke(); c.textAlign = 'center'; c.textBaseline = 'middle'; fitFont(c, 'BACK TO THE ROAD', 900, 78, W - 230); pressText(c, 'BACK TO THE ROAD', W / 2 - 14, 134, k ? '#fff2cc' : PAL.cream, 'rgba(20,12,8,0.7)', 4);
+  const s = k ? 'PULL THE TRIGGER' : "WHEN YOU'RE READY"; fitFont(c, s, 400, 38, W - 260); c.fillStyle = k ? PAL.whiskey : 'rgba(244,234,210,0.75)'; c.fillText(s, W / 2 - 14, 212); it.cp.tex.needsUpdate = true;
+}
+function drawPurse(P) {               // chalked on a slate: your money, your soul and your jar (the card you wear puts itself away while you shop: it'd be over the counter)
+  const mh = stat.maxHP(), ct = stat.teaCap(), hp = Math.ceil(game.hp), te_ = Math.round(game.tea), key = [game.nickels, hp, mh, te_, ct].join(); if (P.key === key) return; P.key = key; const c = P.cp.ctx, W = 512, H = 512, R = rng(3);
+  c.clearRect(0, 0, W, H); c.fillStyle = '#5a4230'; roundRect(c, 4, 4, W - 8, H - 8, 16); c.fill(); c.fillStyle = '#23282a'; c.fillRect(34, 34, W - 68, H - 68);
+  for (let i = 0; i < 320; i++) { c.fillStyle = `rgba(230,235,230,${R() * 0.05})`; c.fillRect(34 + R() * (W - 90), 34 + R() * (H - 80), 10 + R() * 40, 2 + R() * 6); } c.textAlign = 'center'; c.textBaseline = 'middle';
+  fitFont(c, game.nickels + '¢', 900, 142, W - 110); c.fillStyle = '#f0efe4'; c.fillText(game.nickels + '¢', W / 2, 130); fitFont(c, 'IN YOUR POCKET', 400, 38, W - 110); c.fillStyle = 'rgba(240,239,228,0.72)'; c.fillText('IN YOUR POCKET', W / 2, 224);
+  const bar = (y, name, v, m, col) => { c.textAlign = 'left'; c.font = ft(36); c.fillStyle = 'rgba(240,239,228,0.85)'; c.fillText(name, 62, y); c.textAlign = 'right'; c.font = fd(34); c.fillStyle = '#f0efe4'; c.fillText(`${v} / ${m}`, W - 62, y); c.fillStyle = 'rgba(240,239,228,0.13)'; c.fillRect(62, y + 26, W - 124, 22); c.fillStyle = col; c.fillRect(62, y + 26, (W - 124) * clamp(v / m, 0, 1), 22); };
+  bar(300, 'SOUL', hp, mh, '#c2524a'); bar(390, 'TEA', te_, Math.round(ct), '#d9a24a'); P.cp.tex.needsUpdate = true;
+}
+const HV_HIT = new THREE.MeshBasicMaterial({ visible: false }), HV_BOX = new THREE.BoxGeometry(0.20, 0.18, 0.18), HV_FLAT = new THREE.PlaneGeometry(0.262, 0.360);      // what you can point at: the thing itself, or where its card stands
+function enterHaven(n) {
+  const hv = game.havens.shift(), nx = game.havens[0]; if (nx) nx.at = Math.max(nx.at, Math.min(LAST_WAVE - 1, n + HAVEN.apart));
+  if (!haven.H || haven.H.place !== hv.place) havenRaise(hv);
+  const H = haven.H, L = H.L; game.wave = n; game.clock = clockMin(n); game.charmUsed = false; game.stops = (game.stops || 0) + 1;
+  const ch = game.choice = { kind: 'haven', items: [], t: 0, armAt: 1.2, picked: null, pickT: 0, leaving: false, leaveT: 0, H, posts: [] }; setState('haven'); hud.mesh.visible = false;
+  const place = (cp, x, y, z, rx = 0, ry = 0) => { cp.mesh.position.set(x, y, z); cp.mesh.rotation.set(rx, ry, 0, 'YXZ'); cp.mesh.scale.setScalar(0.001); H.g.add(cp.mesh); return cp; };
+  havenStock().forEach((s, i, all) => {
+    const x = (i - (all.length - 1) / 2) * 0.31, it = Object.assign(s, { kind: 'stall', delay: 0.35 + i * 0.13, hover: false, key: '', k: 0, x0: x, cp: place(canvasPlane(0.262, 0.360, 512, 704, 24, true), x, H.y + 0.185, HV_STALL.z - 0.150, -0.20), fly: 0 });
+    it.good = hvGood(s.type === 'bless' ? s.cat : s.type); it.good.position.set(x, H.y + 0.004, HV_STALL.z + 0.095); it.good.rotation.y = -0.25 + i * 0.12; it.good.scale.setScalar(0.001); H.g.add(it.good);
+    it.box = new THREE.Mesh(HV_BOX, HV_HIT); it.box.position.set(x, H.y + 0.085, HV_STALL.z + 0.095); it.flat = new THREE.Mesh(HV_FLAT, HV_HIT); it.flat.position.copy(it.cp.mesh.position); it.flat.rotation.copy(it.cp.mesh.rotation); H.g.add(it.box, it.flat); it.halo = new THREE.Sprite(haloMat); it.halo.position.set(x, H.y + 0.09, HV_STALL.z + 0.05); it.halo.scale.setScalar(0.001); H.g.add(it.halo);
+    for (const m of [it.cp.mesh, it.box, it.flat]) { m.userData.item = it; selectables.push(m); } ch.items.push(it);        // each card's drawn as it turns up, a frame apart
+  });
+  const yE = clamp(head.pos.y - 0.42, 0.85, 1.20), out = { kind: 'stall', type: 'leave', delay: 1.0, hover: false, key: -1, k: 0, cp: place(canvasPlane(0.50, 0.208, 768, 320, 24, true), 1.16, yE, -1.08, 0, -0.82) }; out.cp.mesh.userData.item = out; selectables.push(out.cp.mesh); drawWayOut(out); ch.items.push(out);
+  ch.purse = { cp: place(canvasPlane(0.33, 0.33, 512, 512, 24, true), -1.13, yE, -1.12, 0, 0.80), key: null }; drawPurse(ch.purse);
+  ch.posts = [[1.16, -1.08], [-1.13, -1.12]].map(([x, z]) => { const m = hvPart([wStick([x * 1.015, 0, z * 1.015], [x * 1.015, yE + 0.06, z * 1.015], 0.020, 0.017, 0x5a4634, 7)], 110); H.g.add(m); return m; });
+  announce(L.name, L.sub, L.color, 3.2, 0.10); sfx.solace(); hvSay(H, 'hello', { delay: 1.7 }); H.g.updateMatrixWorld(true);
+}
+function havenPick(ch, it) {
+  const H = ch.H; if (!ch.items.includes(it)) return; if (it.type === 'leave') { leaveHaven(ch); return; }
+  const I = stallInfo(it), at = it.good.getWorldPosition(new THREE.Vector3()).setY(H.y + 0.22), lo = H.g.localToWorld(new THREE.Vector3(it.x0 * 0.9, H.y - 0.02, HV_STALL.z + 0.36));
+  if (!I.ok) { sfx.denied(); if (!I.gone && it.price > game.nickels) hvSay(H, 'poor', { cool: 5 }); return; }
+  game.nickels -= it.price; it.left--; for (const h of handList) haptic(h, 0.5, 60); sfx.register(); H.mood = 1; H.pose = 'thanks'; H.poseT = 1.5;
+  if (it.type === 'bowl') { const got = Math.round(heal(HAVEN.heal)), tea_ = Math.round(pourTea(HAVEN.heal - got)); popup(got > 0 ? `+${got} SOUL` : `+${tea_} TEA`, lo, got > 0 ? PAL.sage : PAL.whiskey, 0.62); if (got > 0 && tea_ > 0) popup(`+${tea_} TEA`, V4.copy(lo).setY(lo.y - 0.11), PAL.whiskey, 0.5); sfx.heal && sfx.heal(); hvSay(H, 'food', { cool: 3 }); if (it.left <= 0) it.fly = 0.001; }
+  else {
+    const x = it.x, C = CATS[it.cat];
+    if (it.type === 'bless') { const n = bl(x.id) + 1; game.bless[x.id] = n; announce(x.name + (n > 1 ? ' ' + ROMAN[n] : ''), x.lines[1], C.color, 1.9, 0.16); }
+    else { (it.type === 'abil' ? game.abil : game.tech)[x.id] = 1; if (it.type === 'abil') game.bought[it.cat] = (game.bought[it.cat] || 0) + 1; announce(x.name, x.lines[1], C.color, 1.9, 0.16); }
+    deckClamp(); sfx.boon(); it.fly = 0.001; hvSay(H, 'buy', { delay: 0.5, cool: 3 }); const col = new THREE.Color(C.hex); for (let i = 0; i < 26; i++) sparkFx.emit(at.x + rand(-0.07, 0.07), at.y - 0.12 + rand(0, 0.12), at.z + rand(-0.07, 0.07), rand(-0.7, 0.7), rand(0.4, 1.7), rand(-0.7, 0.7), col.r, col.g, col.b, 0.020, rand(0.3, 0.7), 2, 1.5);
+  }
+  const L = ch.items.find(q => q.type !== 'leave' && q !== it && q.type === it.type && it.type === 'bless' && q.x.id === it.x.id); if (L) L.L = 0;
+}
+function updateHaven(ch, dt, t) {
+  const H = ch.H; ch.t += dt; const armed = ch.t >= ch.armAt && !ch.leaving, o = 1 - clamp(ch.leaveT / 0.5, 0, 1); H.look = null;
+  for (const it of ch.items) {
+    it.hover = armed && (hands.left.hoverItem === it || hands.right.hoverItem === it); const k = clamp((ch.t - it.delay) / 0.42, 0, 1) , e = Math.max(0.001, easeOutBack(k) * o); it.k = damp(it.k, it.hover ? 1 : 0, 12, dt); const q = it.k;
+    if (it.type === 'leave') { it.cp.mesh.scale.setScalar(e * (1 + 0.12 * q)); drawWayOut(it); continue; }
+    if (k > 0 && !it.shown) { it.shown = true; sfx.tickSoft(); }
+    const cm = it.cp.mesh; cm.position.set(it.x0 * (1 - 0.10 * q), H.y + 0.185 + 0.272 * q, HV_STALL.z - 0.150 + 0.130 * q); cm.scale.setScalar(e * (1 + 0.46 * q)); cm.rotation.set(-0.20 - 0.05 * q, it.x0 * -0.62 * q, 0, 'YXZ'); if (k > 0) drawStall(it);
+    if (it.fly > 0) { it.fly += dt / 0.55; const f = Math.min(1, it.fly); it.good.position.set(it.x0 * (1 - f * f * 0.8), H.y + 0.004 + 0.38 * Math.sin(f * 2.2), HV_STALL.z + 0.095 + f * f * 0.95); it.good.scale.setScalar(Math.max(0.001, 1 - f * f)); if (f >= 1) it.good.visible = false; it.halo.scale.setScalar(0.001); }      // it hops across the counter to you
+    else { it.good.position.y = H.y + 0.004 + 0.012 * q; it.good.rotation.y += dt * 1.6 * q; it.good.scale.setScalar(e * (1 + 0.08 * q)); it.halo.scale.setScalar(Math.max(0.001, 0.46 * q)); if (it.type === 'bowl' && it.left > 0 && k >= 1 && Math.random() < dt * 5) { it.good.getWorldPosition(V4); smokeFx.emit(V4.x + rand(-0.03, 0.03), V4.y + 0.10, V4.z + rand(-0.03, 0.03), rand(-0.02, 0.02), rand(0.10, 0.18), rand(-0.02, 0.02), 0.72, 0.68, 0.62, rand(0.025, 0.045), rand(0.7, 1.2), -0.05, 0.8); } }
+    if (it.hover) H.look = it.good;
+  }
+  ch.purse.cp.mesh.scale.setScalar(Math.max(0.001, easeOutBack(clamp((ch.t - 0.9) / 0.4, 0, 1)) * o)); drawPurse(ch.purse); for (const m of ch.posts) m.scale.y = Math.max(0.001, clamp((ch.t - 0.8) / 0.3, 0, 1) * o);
+  if (ch.leaving) { ch.leaveT += dt; H.stall.scale.set(1, Math.max(0.001, o * H.y / HV_STALL.y), 1); if (ch.leaveT > 0.6) H.stall.visible = false; if (ch.leaveT > 1.5) { hvPack(ch); destroyChoice(); if (game.pending) { game.rewards.unshift(game.pending); game.pending = null; } afterReward(); } }      // the card you came down for, and then the cage
+}
+function leaveHaven(ch) {
+  if (ch.leaving) return; ch.leaving = true; ch.leaveT = 0; hud.mesh.visible = true; hudSnap = true; selectables.length = 0; for (const h of handList) h.hoverItem = null; ch.H.pose = 'wave'; ch.H.poseT = 3; hvSay(ch.H, 'bye', { force: true }); sfx.gateFold(ch.items[ch.items.length - 1].cp.mesh.getWorldPosition(V4));
+}
+function hvPack(ch) {                  // the stall's things off the scene (the cards go with destroyChoice)
+  for (const it of ch.items) for (const o of [it.good, it.box, it.flat, it.halo]) if (o && o.parent) o.parent.remove(o);
+  for (const m of ch.posts) { if (m.parent) m.parent.remove(m); m.geometry.dispose(); } if (ch.purse) { disposePlane(ch.purse.cp); ch.purse = null; } ch.posts = [];
+}
+
+// ---- talking
+SYN.solace = () => { if (!actx) return; const t = actx.currentTime, d = out(null, 0.55); strum(d, [82.41, 123.47, 164.81, 207.65, 246.94, 329.63], t + 0.1, { spread: 0.085, gain: 0.30, hold: 2.2, release: 1.4 }); tone(d, t + 0.75, 1.8, 659.26, { gain: 0.05, attack: 0.02 }); };      // one slow open chord
+SYN.mumble = (who, pos, dur) => {      // Buh Rabbit talks like a harmonica, Buh Cooter like somebody blowing across a jug (pitched up out of the lows: a headset's own speakers can't play them)
+  if (!actx) return; const t0 = actx.currentTime + 0.02, d = out(pos, who === 'rabbit' ? 0.40 : 0.62, 0.35); let t = 0;
+  if (who === 'rabbit') { const N = [493.88, 587.33, 659.26, 739.99, 880, 987.77]; let k = 2; while (t < dur) { const l = rand(0.085, 0.17); k = clamp(k + ((Math.random() * 5) | 0) - 2, 0, N.length - 1); if (Math.random() < 0.86) harp(d, N[k] * (t + l >= dur ? 0.84 : 1), t0 + t, l * 1.15, { gain: 0.085, bend: Math.random() < 0.35 }); t += l; } }
+  else { const N = [146.83, 164.81, 196, 220, 246.94]; let k = 2; while (t < dur) { const l = rand(0.17, 0.30); k = clamp(k + ((Math.random() * 3) | 0) - 1, 0, N.length - 1); if (Math.random() < 0.9) { const f = N[k]; tone(d, t0 + t, l * 0.95, f * 1.06, { to: f * 0.94, gain: 0.50, attack: 0.03 }); tone(d, t0 + t, l * 0.85, f * 2.12, { to: f * 1.89, gain: 0.20, attack: 0.03 }); tone(d, t0 + t, l * 0.6, f * 3.1, { to: f * 2.85, gain: 0.07, attack: 0.02 }); tone(d, t0 + t, l * 0.9, f * 0.53, { to: f * 0.47, gain: 0.30, attack: 0.03 }); noise(d, t0 + t, l * 0.7, { freq: 640, q: 0.9, gain: 0.15, attack: 0.02 }); } t += l; } }
+};
+sfx.solace = SYN.solace; sfx.mumble = SYN.mumble;
+function hvSay(H, set, o = {}) {
+  const t = now(); if (!o.force && (H.talk > t || H.waitSay || (o.cool && t < ((H.cool = H.cool || {})[set] || 0)))) return false; if (o.cool) H.cool[set] = t + o.cool;
+  const all = Object.keys(HV_TALK).filter(k => k.replace(/-\d+$/, '') === `${H.L.id}-${set}`), have = all.filter(k => VO.bufs[k] && VO.bufs[k].length), from = have.length ? have : all; let id = from[(Math.random() * from.length) | 0]; if (from.length > 1 && id === (H.lastOf = H.lastOf || {})[set]) id = from[(from.indexOf(id) + 1) % from.length]; (H.lastOf = H.lastOf || {})[set] = id;
+  if (o.delay) { H.waitSay = { id, at: t + o.delay }; return true; } hvSpeak(H, id); return true;
+}
+function hvSpeak(H, id) {
+  const t = now(), text = HV_TALK[id], list = VO.bufs[id], b = list && list[0], at = H.g.localToWorld(V4.set(0, H.who.headY * H.who.root.scale.x + H.who.root.position.y, H.who.root.position.z + 0.15)); let dur = 0.55 + text.length * 0.048; hvHush(H); H.waitSay = null;
+  if (actx && b) { const s = actx.createBufferSource(); s.buffer = b.buf; s.connect(out(at, b.gain * 1.5, 0.25, voiceBus)); s.start(); H.src = s; dur = b.buf.duration; } else sfx.mumble(H.L.id, at, dur * 0.8);
+  H.said = id; H.talk = t + dur; H.sayT = dur + 1.5; H.idleAt = H.t + rand(15, 24); const c = H.say.ctx, W = 800, h = 270; c.clearRect(0, 0, W, h);
+  intertitle(c, 26, 6, W - 34, h - 12, { alpha: 0.86, seed: 5, inset: 9 }); c.fillStyle = 'rgba(20,15,11,0.86)'; c.beginPath(); c.moveTo(28, 122); c.lineTo(2, 152); c.lineTo(28, 166); c.closePath(); c.fill();
+  c.textAlign = 'left'; c.textBaseline = 'middle'; c.font = fd(28); c.fillStyle = H.L.color; c.fillText(H.L.who, 66, 50); let sz = 46, lines = []; for (; sz > 26; sz -= 2) { c.font = ft(sz); lines = ['']; for (const w of text.split(' ')) { const L = lines.length - 1, n = lines[L] ? lines[L] + ' ' + w : w; if (c.measureText(n).width > W - 128) lines.push(w); else lines[L] = n; } if (lines.length <= 3) break; }
+  c.fillStyle = PAL.cream; const y0 = 156 - (lines.length - 1) * sz * 0.58; lines.forEach((ln, i) => c.fillText(ln, 66, y0 + i * sz * 1.16)); H.say.tex.needsUpdate = true;
+}
+function hvHush(H) { if (H.src) { try { H.src.stop(); } catch (e) { /* already stopped */ } H.src = null; } H.talk = 0; H.waitSay = null; H.sayT = 0; }
+
+// ---- moving
+const hA = new THREE.Vector3(), hB = new THREE.Vector3(), hC = new THREE.Vector3(), hD = new THREE.Vector3(), hE = new THREE.Vector3(), hQ = new THREE.Quaternion(), hQ2 = new THREE.Quaternion();
+const HV_ARM = { rabbit: { u: [0.05, -0.205, 0.004], v: [0, -0.195, 0.02] }, cooter: { u: [0.045, -0.205, 0.085], v: [0, 0, 0.18] } };
+function hvReach(J, kind, s, tx, ty, tz, pole, k) {       // two-bone arm: the wrist goes to (tx, ty, tz) in the shoulder's parent's space, elbow toward pole
+  const S = s > 0 ? 'L' : 'R', sh = J['sh' + S], el = J['el' + S], A = HV_ARM[kind], u0 = hA.set(A.u[0] * s, A.u[1], A.u[2]), a = u0.length(); u0.divideScalar(a); const v0 = hB.fromArray(A.v), b = v0.length(); v0.divideScalar(b);
+  const to = hC.set(tx, ty, tz).sub(sh.position), d = clamp(to.length(), Math.abs(a - b) + 0.01, a + b - 0.004); to.normalize(); const m = (a * a - b * b + d * d) / (2 * d), h = Math.sqrt(Math.max(0, a * a - m * m)); hD.set(pole[0] * s, pole[1], pole[2]).addScaledVector(to, -hD.dot(to)).normalize();
+  hE.copy(to).multiplyScalar(m).addScaledVector(hD, h); const w = hD.copy(to).multiplyScalar(d).sub(hE).normalize(); hQ.setFromUnitVectors(u0, hE.divideScalar(a)); sh.quaternion.slerp(hQ, k); hQ2.copy(hQ).invert(); hQ.setFromUnitVectors(v0, w.applyQuaternion(hQ2)); el.quaternion.slerp(hQ, k);
+}
+function updateHavenScene(dt, t) {     // the place itself: flames, quilts, lightning bugs, and whoever's minding the stall
+  const H = haven.H; if (!H) return; H.t += dt; const g = H.g, W = H.who, J = W.J, caged = game.choice && game.choice.kind === 'cage', walls = cage.hidPortals, riding = caged && game.choice.picked && game.choice.riding && !game.choice.arrived;
+  if (walls) { g.visible = false; hvFace(H); H.lit = H.lamp = 0; hvLight(H); return; }
+  if (!g.visible) { g.visible = true; if (H.fire && amb.loops['amb-fire']) setPanner(amb.loops['amb-fire'].pan, g.localToWorld(hA.copy(H.fire.at))); } ringGroup.visible = false; H.lit = damp(H.lit, riding ? 0 : 1, riding ? 5 : 3.2, dt); hvLight(H); H.lamp = damp(H.lamp, caged ? 0 : 1, 4, dt);
+  for (const L of H.lamps) { const f = 0.88 + 0.12 * Math.sin(t * 11 + L.ph) * Math.sin(t * 6.3 + L.ph * 2), b = L.small ? 1 : 1; L.fl.scale.set((L.small ? 0.022 : 0.050) * b, (L.small ? 0.044 : 0.085) * f, 1); L.ha.scale.setScalar((L.small ? 0.42 : 1.25) * f); if (L.o) L.o.rotation.z = 0.022 * Math.sin(t * 1.1 + L.ph); }
+  for (const q of H.quilts) q.m.rotation.x = 0.030 * Math.sin(t * 0.9 + q.ph) + 0.018 * Math.sin(t * 2.1 + q.ph * 3); for (const h of H.hang) h.o.rotation.z = 0.035 * Math.sin(t * 1.4 + h.ph); if (H.bugs) H.bugs.material.uniforms.uT.value = t; if (H.blue) H.blue.forEach((s, i) => s.scale.setScalar(2.1 * (0.94 + 0.06 * Math.sin(t * 0.8 + i * 2))));
+  const fl = 0.93 + 0.07 * Math.sin(t * 9.7) * Math.sin(t * 4.3); if (!caged) { cageLight.position.set(...H.light); g.localToWorld(cageLight.position); cageLight.intensity = 3.4 * fl * H.lamp; } fireLight.position.set(...H.light2); g.localToWorld(fireLight.position); fireLight.intensity = H.glow2 * (H.fire ? 0.8 + 0.2 * Math.sin(t * 11) * Math.sin(t * 6.7) + 0.08 * Math.sin(t * 23) : fl);
+  if (H.fire) { const a = H.fire.at; H.fire.sprites.forEach((s, i) => { const k = 0.8 + 0.25 * Math.sin(t * (7 + i * 2.3) + i * 2); s.position.set(a.x + Math.sin(t * 3 + i * 2) * 0.05, a.y + 0.1 + i * 0.05 + 0.05 * k, a.z + Math.cos(t * 2.4 + i) * 0.05); s.scale.set(0.32 * k - i * 0.05, 0.55 * k - i * 0.08, 1); }); if ((H.fire.ember -= dt) <= 0) { H.fire.ember = rand(0.05, 0.14); g.localToWorld(hA.copy(a)); sparkFx.emit(hA.x + rand(-0.15, 0.15), hA.y + 0.15, hA.z + rand(-0.15, 0.15), rand(-0.2, 0.2), rand(0.6, 1.4), rand(-0.2, 0.2), 1, rand(0.4, 0.7), 0.15, rand(0.012, 0.025), rand(0.8, 1.6), -0.6, 0.6); } }
+  // whoever's behind the counter
+  const T = now(), talking = H.talk > T, lk = (x, k) => damp(x, k, 6, dt); if (H.waitSay && T >= H.waitSay.at) hvSpeak(H, H.waitSay.id); if (H.t > H.idleAt && game.state === 'haven' && !game.choice.leaving) { H.idleAt = H.t + 22; hvSay(H, 'idle'); }
+  if (H.sayT > 0) { H.sayT -= dt; const hy = W.root.position.y + W.headY * W.root.scale.x; H.say.mesh.visible = true; H.say.mesh.position.set(0.66, hy + 0.03, W.root.position.z + 0.28); H.say.mesh.rotation.y = -0.30; H.say.mat.opacity = clamp(H.sayT / 0.35, 0, 1); if (H.sayT <= 0) H.say.mesh.visible = false; }
+  if (H.poseT > 0 && (H.poseT -= dt) <= 0) H.pose = null; H.mood = damp(H.mood, 0, 1.1, dt);
+  if (H.look) H.look.getWorldPosition(hA); else hA.copy(head.pos); J.neck.parent.updateWorldMatrix(true, false); J.neck.parent.worldToLocal(hA).sub(J.neck.position); hA.y -= 0.10; const yaw = clamp(Math.atan2(hA.x, hA.z), -0.85, 0.85), pit = clamp(Math.atan2(-hA.y, Math.hypot(hA.x, hA.z)), -0.45, 0.62);
+  H.hy = damp(H.hy || 0, yaw, 5, dt); H.hp = damp(H.hp || 0, pit, 5, dt); const nod = talking ? 0.045 * Math.sin(t * 7.1) * Math.sin(t * 2.3) : 0;
+  if (H.t > H.blinkAt) { H.blinkAt = H.t + rand(2.2, 5.5); H.blink = 0.16; } H.blink = Math.max(0, (H.blink || 0) - dt); const bl_ = H.blink > 0 ? Math.sin(clamp(H.blink / 0.16, 0, 1) * Math.PI) : 0; H.jaw = damp(H.jaw || 0, talking ? 0.12 + 0.30 * Math.abs(Math.sin(t * 9.3) * Math.sin(t * 5.1 + 1)) : 0, 18, dt); J.jaw.rotation.x = H.jaw;
+  if (W.kind === 'rabbit') {
+    J.hips.rotation.set(0.05 + 0.012 * Math.sin(t * 1.7), H.hy * 0.22, 0.020 * Math.sin(t * 0.85)); J.hips.position.y = 0.60 + 0.004 * Math.sin(t * 1.7); J.neck.rotation.set(H.hp * 0.3, H.hy * 0.3, 0); J.head.rotation.set(H.hp * 0.7 - 0.05 + nod, H.hy * 0.6, 0.05 * Math.sin(t * 0.7) + (talking ? 0.04 * Math.sin(t * 3.1) : 0)); for (const l of J.lids) l.rotation.x = -0.95 + 1.22 * bl_ + 0.10 * H.mood;
+    if (Math.random() < dt * 0.35) H.tw = 1; H.tw = Math.max(0, (H.tw || 0) - dt * 4.5); const tw = Math.sin(H.tw * 12) * H.tw * 0.16, sad = H.said === 'rabbit-poor' && talking ? 1 : 0; H.droop = damp(H.droop || 0, sad, 5, dt); J.earR.rotation.set(-0.06 + 0.55 * H.droop - 0.14 * H.mood, 0, 0.16 + tw + 0.65 * H.droop + 0.02 * Math.sin(t * 1.3)); J.earL.rotation.set(-0.06 + 0.45 * H.droop - 0.14 * H.mood, 0, -0.16 - 0.55 * H.droop + 0.02 * Math.sin(t * 1.1 + 1));
+    const kk = 1 - Math.exp(-9 * dt), P = H.pose; hvReach(J, 'rabbit', 1, 0.285, 0.165 * (H.y / 0.80) - (1 - H.y / 0.80) * 0.35, 0.375, [0.9, -0.2, -0.5], kk);                       // one hand on the counter
+    const C = H.coin || (H.coin = { t: 0, wait: 1.5 }); let hx = -0.165, hy = 0.335, hz = 0.285;
+    if (P === 'thanks') { hx = -0.185; hy = 0.790; hz = 0.130; } else if (P === 'wave') { hx = -0.40 + 0.05 * Math.sin(t * 9); hy = 0.74; hz = 0.20; }                                            // a touch of the brim; a wave
+    else { if (C.wait > 0) C.wait -= dt; else { C.t += dt / 0.62; if (C.t >= 1) { C.t = 0; C.wait = Math.random() < 0.6 ? 0.12 : rand(1.2, 3.5); } } hy += C.t > 0 && C.t < 0.16 ? 0.045 * Math.sin(C.t / 0.16 * Math.PI) : 0; }
+    hvReach(J, 'rabbit', -1, hx, hy, hz, [0.7, -0.7, -0.3], P ? 1 - Math.exp(-7 * dt) : 1 - Math.exp(-16 * dt)); J.wrR.rotation.set(P ? Math.PI / 2 - 0.9 : Math.PI / 2 + 0.15, 0, P ? 0 : Math.PI);
+    J.wrR.updateWorldMatrix(true, false); hB.set(0, 0, 0.050).applyMatrix4(J.wrR.matrixWorld); W.root.worldToLocal(hB); const up = P ? 0 : 0.30 * 4 * C.t * (1 - C.t); J.coin.visible = !P; J.coin.position.set(hB.x, hB.y + 0.032 + up, hB.z); J.coin.rotation.set(C.t > 0 ? C.t * Math.PI * 9 : 0.08, 0, 0);      // the nickel he can't leave alone
+  } else {
+    const rk = Math.sin(t * 1.25) * 0.050; J.rock.rotation.x = rk; J.rock.position.z = rk * 0.10; J.neck.rotation.set(H.hp * 0.35 - rk + 0.02 * Math.sin(t * 0.6), H.hy * 0.45, 0); J.head.rotation.set(H.hp * 0.65 + nod * 0.8 - 0.04, H.hy * 0.5, 0.05 * Math.sin(t * 0.45)); for (const l of J.lids) l.rotation.x = -0.58 + 0.92 * bl_ + 0.22 * H.mood;       // his eyes crinkle when you buy
+    const P = H.pose, kk = 1 - Math.exp(-5 * dt), rest = s => hvReach(J, 'cooter', s, s * 0.292, 0.655, 0.300, [0.8, -0.4, -0.6], kk); rest(1); if (P === 'thanks') hvReach(J, 'cooter', -1, -0.200, 0.985, 0.330, [0.9, -0.6, -0.2], kk); else if (P === 'wave') hvReach(J, 'cooter', -1, -0.390 + 0.04 * Math.sin(t * 4), 1.050, 0.250, [0.9, -0.6, -0.2], kk); else rest(-1);
+    if ((H.puff -= dt) <= 0 && !talking) { H.puff = rand(2.6, 4.2); H.draw = 1; } H.draw = Math.max(0, (H.draw || 0) - dt * 0.9); J.ember.material.color.setRGB(1, 0.30 + 0.35 * H.draw, 0.08 + 0.15 * H.draw); if (H.draw > 0.15 && H.draw < 0.75 && Math.random() < dt * 9) { J.ember.getWorldPosition(hA); smokeFx.emit(hA.x, hA.y + 0.02, hA.z, rand(-0.03, 0.03), rand(0.12, 0.24), rand(-0.03, 0.03), 0.62, 0.60, 0.58, rand(0.03, 0.055), rand(1.2, 2.2), -0.05, 0.7); }
+  }
+}
+
+// ---- made ready early: the slow parts on the title screen a piece at a time, the rest when you face your front, so nothing catches when you arrive
+const HV_WARM = [() => hvWho('cooter'), () => hvWho('rabbit'), ...[21, 34, 55, 13, 89, 144].map(q => () => hvQuiltTex(q)), () => hvGroundTex('yard'), () => hvGroundTex('store'), () => hvStripeTex(), ...['gun', 'lighter', 'tea', 'abil', 'tech', 'bowl'].map(k => () => HV_GOODS[k] || (HV_GOODS[k] = hvGoods(k)))];
+function havenWarm() { const f = HV_WARM[haven.warm++]; if (!f) return; try { const r = f(); if (r && r.isTexture) renderer.initTexture(r); } catch (e) { /* made when it's needed instead */ } setTimeout(havenWarm, 70); }
+function havenReady() {
+  for (const p of ['yard', 'store']) { const H = havenGet(p); H.g.visible = false; const G = Object.values(HV_GOODS); for (const o of G) scene.add(o); renderer.compile(H.g, camera, scene); for (const o of G) { renderer.compile(o, camera, scene); scene.remove(o); } H.g.traverse(o => { for (const m of [].concat(o.material || [])) if (m.map) renderer.initTexture(m.map); }); }
 }
 
 // ---------------------------------------------------------------- OLD SCRATCH'S FIGHT
@@ -7876,7 +8434,7 @@ function clearArena() {
   for (const p of props) { scene.remove(p.mesh); p.mesh.material.dispose(); } props.length = 0;
   for (const b of bullets) b.active = false;
   for (const b of beams) b.mesh.visible = false;
-  destroyChoice(); leaveJuke(true);
+  if (haven.H) havenLower(); destroyChoice(); leaveJuke(true);
   game.boss = null; game.bossDue = null; game.tolls = 0; bossBar.mesh.visible = false; hellClear(true); hushDevil(); DV.wait = null; DV.end = -9;
   worldClear();
 }
@@ -7890,7 +8448,7 @@ function startRun() {
     tea: CFG.baseHP * KIT.teaCap * KIT.teaStart, teaAcc: 0, teaT: 0, bless: {}, curse: {}, abil: {}, tech: {}, deCount: { gun: 0, lighter: 0, tea: 0 },
     heavyMax: 0, drunk: 0, skills: 0, lastMissT: -99, lastReloadSide: null, deep: false, slowTotal: 0, dealWas: 0,
     clock: CLOCK.start, nickels: 0, rewards: [], nextBoss: null, toJuke: false, deal: null, song: null, charmUsed: false,
-    boss: null, bossDue: null, won: false, finale: 0, runStart: now(), alphas: [], tolls: 0, tollT: 0, preBoon: null, dealOffer: null, plates: 0, runTime: 0 });
+    boss: null, bossDue: null, won: false, finale: 0, runStart: now(), alphas: [], tolls: 0, tollT: 0, preBoon: null, dealOffer: null, plates: 0, runTime: 0, havens: planHavens(), met: {}, bought: { gun: 0, lighter: 0, tea: 0 }, stops: 0 });
   if (actx) lp.frequency.setTargetAtTime(20000, actx.currentTime, 0.05);
   for (let i = 0; i < 4; i++) { portals[i].target = 0; portals[i].soundAt = 0; game.active[i] = false; }
   resetHands();
@@ -7901,6 +8459,7 @@ function startRun() {
   panel.mesh.visible = false; hud.mesh.visible = true; hudKey = ''; hudSnap = true;
   sound.resume.encounter = 0;        // a fresh run starts the fight track from the top
   brkStart();                         // the first wave's props
+  if (HV_TRY) game.nickels = 250;
 }
 function buildQueue(cfg) {
   const q = []; let last = -1, streak = 0;
@@ -7925,7 +8484,8 @@ function buildQueue(cfg) {
 const clockHour = min => ((Math.floor(min / 60) % 24 + 11) % 12) + 1;
 function tollBells(n) { game.tolls = n; game.tollT = 0.2; }
 function startWave(n) {
-  const cfg = waveConfig(n); game.wave = n; game.waveCfg = cfg; setState('wave');
+  if (haven.H) havenLower();
+  const cfg = waveConfig(n); game.wave = n; game.waveCfg = cfg; setState('wave'); for (const k of cfg.boss === 'queen' ? ['weevil'] : cfg.intro || []) game.met[k] = 1;
   game.clock = clockMin(n); game.charmUsed = false;
   if (brk.on && !brk.frozen && brk.wave !== n) refreshProps(n, true);   // this wave's props (the cage ride usually brings them unseen)
   let delay = 0;
@@ -8082,7 +8642,7 @@ function updateGame(dt, gdt, t) {
       if (game.stateT > (game.won ? (game.finale || 0.4) + 4.2 : 1.9)) afterReward();
       break;
     case 'boon': case 'cage': updateChoice(dt, t); break;
-    case 'juke': updateChoice(dt, t); break;
+    case 'juke': case 'haven': updateChoice(dt, t); break;
     case 'gameover':
       if (game.stateT > 2.2 && !game.resultsReady) { game.resultsReady = true; drawResults(true); }
       if (game.resultsReady && trig) { panel.mesh.visible = false; startRun(); break; }
@@ -8262,11 +8822,12 @@ try { cage.group.visible = true; cage.shaft.visible = true; renderer.compile(sce
 cage.group.visible = false; cage.shaft.visible = false;
 renderer.setAnimationLoop(loop);
 loadWorldModels();                     // props in models/props, scenery in models/scenery (stand-ins until they load)
+setTimeout(havenWarm, 2500);
 loadDoorModel(); loadGuitarModel(); loadFoeModels();      // any foe models you've dropped into models/ (the stand-ins stay until one loads)
 loadKitModels();                       // models/sweet-tea.glb, lighter.glb and cigar.glb, if you've dropped them in
 
 // handy for testing from the console
-window.GUNFU = { DOOR, segHitMonster, props, game, monsters, hands, spawnMonster, startWave, setMeter: v => { game.meter = v; }, CFG, GUNS, BOONS, stat, KIT, desk, camera, scene, renderer,
+window.GUNFU = { haven, HAVEN, planHavens, havenDue, enterHaven, stallInfo, HV_PLACE, HV_TALK, HV_STALL, DOOR, segHitMonster, props, game, monsters, hands, spawnMonster, startWave, setMeter: v => { game.meter = v; }, CFG, GUNS, BOONS, stat, KIT, desk, camera, scene, renderer,
   hud, portals, selectables, thrownGuns, showCage, showBoons, pickChoice, freezeMonster, releaseGun, damageMonster, heal, addMeter, feet, meterRing,
   relax, targets, sign, coach, startRelax, gunModel: () => gunModel,
   audio: () => ({ actx, master, sfx, SYN, music, sound, gtr: GTR.length, crackle: !!crackleBuf, duckBus, voiceBus }), cage, CAGE, cageLight,
