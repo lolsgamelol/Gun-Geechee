@@ -83,6 +83,7 @@
     <label><input type="checkbox" id="optLaser" checked> Lantern sights</label>
     <label><input type="checkbox" id="optMusic" checked> Music</label>
     <label><input type="checkbox" id="optDoves" checked> Crows in smoke time</label>
+    <label><input type="checkbox" id="optInk" checked> Cartoon ink</label>
     <label><input type="checkbox" id="optFilm" checked> Old film look</label>
     <label><input type="checkbox" id="optMotion" checked> Elevator motion</label>
     <label><input type="checkbox" id="optVoice" checked> Narrator</label>
@@ -389,9 +390,9 @@ const reloadsOn = () => game.state === 'intro' || game.state === 'wave' || game.
 
 // ---------------------------------------------------------------- menu / options
 const $ = id => document.getElementById(id);
-const opts = { laser: true, music: true, doves: true, film: true, motion: true, narrator: true };
-for (const [k, id] of [['laser', 'optLaser'], ['music', 'optMusic'], ['doves', 'optDoves'], ['film', 'optFilm'], ['motion', 'optMotion'], ['narrator', 'optVoice']]) {
-  const el = $(id); opts[k] = el.checked; el.addEventListener('change', () => { opts[k] = el.checked; if (k === 'narrator' && !opts.narrator) hushNarrator(); });
+const opts = { laser: true, music: true, doves: true, film: true, motion: true, narrator: true, ink: true };
+for (const [k, id] of [['laser', 'optLaser'], ['music', 'optMusic'], ['doves', 'optDoves'], ['film', 'optFilm'], ['motion', 'optMotion'], ['narrator', 'optVoice'], ['ink', 'optInk']]) {
+  const el = $(id); opts[k] = el.checked; el.addEventListener('change', () => { opts[k] = el.checked; if (k === 'narrator' && !opts.narrator) hushNarrator(); if (k === 'ink') setInk(opts.ink); });
 }
 let best = 0;
 try { best = parseInt(localStorage.getItem('gunfu_best') || '0', 10) || 0; } catch (e) { /* storage blocked */ }
@@ -859,6 +860,95 @@ const flashGeoB = new THREE.PlaneGeometry(0.2, 0.08);
 const boxG = (w, h, d) => new THREE.BoxGeometry(w, h, d);
 function cylZ(r, l, seg = 12) { const g = new THREE.CylinderGeometry(r, r, l, seg); g.rotateX(Math.PI / 2); return g; }
 
+// ---------------------------------------------------------------- INK: the cartoon look
+// What Tripo's cartoon filter does to a model, done here, because the filter's only how Tripo's own viewer draws and never gets into the file.
+//   the paint   light falls in steps instead of fading, darks go deeper and richer, lights go brighter. A few lines at the end of each
+//               material's shader (inkIn)
+//   the line    everything's drawn a second time in black, inside out and a hair fatter (inkHull). What sticks out past it is the line: round
+//               the outside, and round any part that's in front of another. It's kept as thick as it looks from where you're stood
+// Ghosts and the devil's shadows don't get a line. Foes too far off to show one don't either.
+const INK = { on: true, u: { uInk: { value: 1 }, uInkP: { value: new THREE.Vector4(3.4, 0.20, 0.55, 1.4) } }, l: { uW: { value: new THREE.Vector4(0.0024, 0.0008, 0.016, 0.0045) }, uInkC: { value: new THREE.Color(0x050302) } }, far: 18, scene: 8.5, most: 24000, geo: new WeakMap(), mat: null, kept: [] };
+const INK_HEAD = `uniform float uInk; uniform vec4 uInkP;
+vec3 inkTone(vec3 lit, vec3 paint) {
+  const vec3 W = vec3(0.2126, 0.7152, 0.0722);
+  float L = dot(lit, W) / max(dot(paint, W), 0.004), s = sqrt(max(L, 1e-5)) * uInkP.x, f = floor(s), b = (f + smoothstep(0.36, 0.64, s - f)) / uInkP.x;      // the light, in steps
+  vec3 c = pow(clamp(lit * (b * b + 0.0004) / max(L, 1e-4), 0.0, 1.0), vec3(1.0 / 2.2));
+  float y = dot(c, vec3(0.299, 0.587, 0.114)), P = uInkP.y;
+  float z = y < P ? y * mix(0.72, 1.0, smoothstep(0.3 * P, P, y)) : y + uInkP.z * (y - P) * (1.0 - y);                    // darks down, lights up
+  return pow(clamp(z + (c - y) * mix(uInkP.w, 1.04, smoothstep(0.0, 0.55, y)), 0.0, 1.0), vec3(2.2));                      // and more colour, mostly in the darks
+}
+`;
+const INK_BODY = `if (uInk > 0.0) { vec3 ik = outgoingLight - totalEmissiveRadiance;
+#ifdef STANDARD
+  ik -= mix(0.72, 0.12, metalnessFactor) * (reflectedLight.directSpecular + reflectedLight.indirectSpecular);      // paint doesn't shine. Steel can
+#endif
+  ik = max(ik, 0.0); outgoingLight = mix(ik, inkTone(ik, diffuseColor.rgb), uInk) + totalEmissiveRadiance; }
+`;
+// Glass can't have a black shape sat behind it, so its line's painted on, where it curves out of sight
+const INK_GLASS = `
+if (uInk > 0.0) gl_FragColor = mix(vec4(0.012, 0.008, 0.005, 1.0), gl_FragColor, max(1.0 - uInk, smoothstep(0.20, 0.34, abs(dot(normalize(normal), normalize(vViewPosition))))));`;
+function inkIn(sh, glass) {          // into a shader that's about to be built
+  Object.assign(sh.uniforms, INK.u); const a = '#include <opaque_fragment>'; sh.fragmentShader = INK_HEAD + sh.fragmentShader.replace(a, INK_BODY + a + (glass ? INK_GLASS : ''));
+}
+function inkMat(m, glass) {          // a material that's got no shader work of its own done to it
+  if (!m || m.isMeshBasicMaterial || m.isShaderMaterial) return m; const was = m.onBeforeCompile, k = (glass ? 'inkglass' : 'ink') + was.toString().length;
+  m.onBeforeCompile = (sh, r) => { was.call(m, sh, r); inkIn(sh, glass); }; m.customProgramCacheKey = () => k; return m;
+}
+const INK_V = `#include <common>
+#include <skinning_pars_vertex>
+uniform vec4 uW; uniform float uK; varying vec3 vBurnP;
+void main() {
+  #include <beginnormal_vertex>
+  #include <skinbase_vertex>
+  #include <skinnormal_vertex>
+  #include <begin_vertex>
+  #include <skinning_vertex>
+  mat4 mm = modelMatrix;
+  #ifdef USE_INSTANCING
+    mm = modelMatrix * instanceMatrix;
+  #endif
+  vec4 wp = mm * vec4(transformed, 1.0), mv = viewMatrix * wp; vBurnP = wp.xyz;
+  vec3 n = mat3(viewMatrix) * (mat3(mm) * objectNormal); float l = length(n); n = l > 1e-6 ? n / l : vec3(0.0);
+  float d = length(mv.xyz); mv.xyz += n * clamp(d * uW.x, uW.y, uW.z) * uK + mv.xyz * uW.w;      // (and set back a touch, so teeth and tufts of fur don't each get one)
+  gl_Position = projectionMatrix * mv;
+}`;
+function inkLine(U, gold = true) {   // the black. U: a foe's own fire, so the line burns away with it
+  const burn = U ? BURN_HEAD.replace('varying vec3 vBurnP;', '') : '', eat = U ? BURN_BODY.slice(BURN_BODY.indexOf('    float bn ='), BURN_BODY.indexOf('    float bg =')) : '';
+  const m = new THREE.ShaderMaterial({ side: THREE.BackSide, uniforms: { uW: INK.l.uW, uInkC: INK.l.uInkC, uK: { value: 1 }, ...(U ? { uBurnT: U.uBurnT, uBurnO: U.uBurnO, uBurnR: U.uBurnR, uGold: U.uGold } : {}) }, vertexShader: INK_V,
+    fragmentShader: `varying vec3 vBurnP; uniform vec3 uInkC;\n${burn}void main() {\n${U ? `  if (uBurnT > 0.0) {\n${eat}  }\n` : ''}  vec3 c = uInkC;\n${U && gold ? '  float g = clamp(abs(uGold) * 1.5, 0.0, 0.92); c = mix(c, uGold > 0.0 ? vec3(1.0, 0.56, 0.10) : vec3(0.85, 0.05, 0.02), g);\n' : ''}  gl_FragColor = vec4(c, 1.0);\n  #include <colorspace_fragment>\n}` });      // gold round armour, while he's got it; and red round Old Scratch while he's got none
+  m.userData.burn = true; return m;
+}
+function inkGeo(geo) {               // the same shape, with one direction to grow in wherever its corners meet, or the line would split at every seam in the texture
+  const had = INK.geo.get(geo); if (had !== undefined) return had;
+  const P = geo.attributes.position, N = geo.attributes.normal, I = geo.index, n = I ? I.count : P.count; if (!N || n / 3 > INK.most) { INK.geo.set(geo, null); return null; }
+  if (!geo.boundingSphere) geo.computeBoundingSphere(); const q = 6000 / Math.max(1e-6, geo.boundingSphere.radius), C = geo.boundingSphere.center, seen = new Map(), at = new Int32Array(P.count), X = [], S = [];
+  for (let i = 0; i < P.count; i++) {
+    const x = P.getX(i), y = P.getY(i), z = P.getZ(i), k = Math.round((x - C.x) * q) + 1e4 + 20001 * (Math.round((y - C.y) * q) + 1e4 + 20001 * (Math.round((z - C.z) * q) + 1e4)); let j = seen.get(k);
+    if (j === undefined) { j = X.length / 3; seen.set(k, j); X.push(x, y, z); S.push(0, 0, 0); } at[i] = j;
+  }
+  for (let t = 0; t < n; t += 3) {   // each face counts for as much as the corner it fills
+    const v = [0, 1, 2].map(j => at[I ? I.getX(t + j) : t + j] * 3), e = (a, b) => [X[b] - X[a], X[b + 1] - X[a + 1], X[b + 2] - X[a + 2]], u = e(v[0], v[1]), w = e(v[0], v[2]), c = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], l = Math.hypot(...c); if (!(l > 1e-14)) continue;
+    for (let j = 0; j < 3; j++) { const a = e(v[j], v[(j + 1) % 3]), b = e(v[j], v[(j + 2) % 3]), k = Math.acos(clamp((a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (Math.hypot(...a) * Math.hypot(...b) || 1), -1, 1)) / l; for (let d = 0; d < 3; d++) S[v[j] + d] += c[d] * k; }
+  }
+  const O = new Float32Array(P.count * 3);
+  for (let i = 0; i < P.count; i++) { const j = at[i] * 3, l = Math.hypot(S[j], S[j + 1], S[j + 2]); if (l > 0.35) { O[i * 3] = S[j] / l; O[i * 3 + 1] = S[j + 1] / l; O[i * 3 + 2] = S[j + 2] / l; } else { O[i * 3] = N.getX(i); O[i * 3 + 1] = N.getY(i); O[i * 3 + 2] = N.getZ(i); } }      // (a sheet with nothing between its two sides goes by its own)
+  const g = new THREE.BufferGeometry(); for (const k of ['position', 'skinIndex', 'skinWeight']) if (geo.attributes[k]) g.setAttribute(k, geo.attributes[k]); g.setAttribute('normal', new THREE.BufferAttribute(O, 3)); if (I) g.setIndex(I);
+  g.boundingSphere = geo.boundingSphere.clone(); g.boundingBox = geo.boundingBox ? geo.boundingBox.clone() : null; INK.geo.set(geo, g); return g;
+}
+function inkHull(o, mat) {           // the line round one mesh. It goes wherever the mesh goes
+  const g = inkGeo(o.geometry); if (!g) return null; if (!mat) mat = INK.mat || (INK.mat = inkLine());
+  const h = o.isSkinnedMesh ? new THREE.SkinnedMesh(g, mat) : new THREE.Mesh(g, mat); if (o.isSkinnedMesh) h.bind(o.skeleton, o.bindMatrix);
+  h.frustumCulled = o.frustumCulled; h.renderOrder = o.renderOrder; h.name = 'ink'; h.userData.ink = true; h.visible = INK.on; o.add(h); return h;
+}
+function inkAll(root, keep) {        // round every solid part of a thing. keep: it's put away between times, so the box on the title page has to be told about it
+  const on = []; root.traverse(o => { if (o.isMesh && !o.isInstancedMesh && !o.userData.ink && inkable(o.material)) on.push(o); }); for (const o of on) inkHull(o); if (keep) INK.kept.push(root); return root;
+}
+function inkAhead(root) { root.traverse(o => { if (o.isMesh && inkable(o.material)) inkGeo(o.geometry); }); }      // worked out while it's loading, so nothing catches the first time you see one
+const inkable = m => !Array.isArray(m) && !m.transparent && !m.isMeshBasicMaterial && !m.isShaderMaterial;
+function setInk(on) {                // the box on the title page
+  INK.on = on; INK.u.uInk.value = on ? 1 : 0; const f = o => { if (o.userData.ink) o.visible = on; }; for (const t of [scene, ...INK.kept, ...Object.values(gunTemplates)]) t.traverse(f);
+}
+
 // Your 1911 from Tripo: models/gun.glb, next to index.html like the foe models. Its origin is the controller's grip and its barrel
 // runs along -Z (gun.glb carries that turn and scale itself). Without the file, the guns are the built-in pistol below.
 let gunModel = null;
@@ -869,17 +959,16 @@ const MODEL_MUZZLE = new THREE.Vector3(0, 0.031, -0.208);
       if (!o.isMesh) return;
       for (const m of [].concat(o.material)) {
         if (ENV) { m.envMap = ENV; m.envMapIntensity = 0.6; } else if (m.metalness !== undefined) m.metalness = Math.min(m.metalness, 0.3);   // blued steel wants something to shine back
-        m.needsUpdate = true;
+        inkMat(m); m.needsUpdate = true;
       }
     });
-    gunModel = gltf.scene;
+    gunModel = gltf.scene; inkAhead(gunModel);
     delete gunTemplates.pistol;          // every gun made from now on is your model
     console.info('GUN GEECHEE: models/gun.glb loaded');
   }, undefined, () => { /* no gun model there: the built-in pistol it is */ });
 })();
 function buildModelPistol() {
-  const g = new THREE.Group();
-  g.add(gunModel.clone());
+  const g = new THREE.Group(), own = gunModel.clone(), parts = []; g.add(own); own.traverse(o => { if (o.isMesh && inkable(o.material)) parts.push(o); }); for (const o of parts) inkHull(o);
   const strip = (x) => { const m = new THREE.Mesh(boxG(0.0018, 0.005, 0.12), meterMat); m.position.set(x, 0.026, -0.13); m.name = 'bar'; m.userData = { z: -0.13, l: 0.12 }; g.add(m); };
   strip(0.0149); strip(-0.0149);                                     // rapid fire's bar, along both sides of the slide
   const mz = new THREE.Object3D(); mz.name = 'muzzle'; mz.position.copy(MODEL_MUZZLE); g.add(mz);
@@ -1338,6 +1427,7 @@ function loadFoeModels() {
         if (up.tracks.length) { THREE.AnimationUtils.makeClipAdditive(up); up.name = hc.name + ' (flinch)'; hitAdd = up; }
       }
       FOE_MODELS[name] = { scene: sc, clips: gltf.animations || [], fit, box, size, meta, hitAdd, layers: splitPlayer(gltf.animations || []), armor };
+      inkAhead(sc); if (armor) inkGeo(armor.geo);
       console.info(`GUN GEECHEE: models/${name}.glb loaded (${(gltf.animations || []).length} animation clips)`);
     }, undefined, () => { /* no model there: the stand-in it is */ });
   }
@@ -1355,7 +1445,7 @@ function loadDoorModel(file = 'barn-door') {
     const size = geo.boundingBox.getSize(new THREE.Vector3()), c = geo.boundingBox.getCenter(new THREE.Vector3()); geo.translate(-c.x, -c.y, -c.z); geo.scale(1 / size.y, 1 / size.y, 1 / size.y);
     const mt = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material).clone(); if (mt.isMeshStandardMaterial) { mt.metalness = Math.min(mt.metalness, 0.1); if (ENV) { mt.envMap = ENV; mt.envMapIntensity = 0.3; } }
     DOOR.half.copy(size).multiplyScalar(0.5 / size.y); DOOR.half.z *= 0.72;      // the planks, not the handles sticking out of them
-    DOOR.geo = geo; DOOR.mat = mt; console.info('GUN GEECHEE: models/' + file + '.glb loaded');
+    DOOR.geo = geo; DOOR.mat = mt; inkGeo(geo); console.info('GUN GEECHEE: models/' + file + '.glb loaded');
   }, undefined, () => { if (file === 'barn-door') loadDoorModel('barn_door'); });     // either spelling; with neither there, the built-in planks it is
 }
 function giveDoor(m) {               // into his paws: the socket his model has for it, or in front of a stand-in's chest
@@ -1365,6 +1455,7 @@ function giveDoor(m) {               // into his paws: the socket his model has 
   if (sock) { const dm = m.rig.meta.door || {}, h = (dm.height || 0.68) / (half.y * 2); d.scale.set(dm.halfWidth ? dm.halfWidth / half.x : h, h, h); sock.add(d); }
   else { if (own) d.scale.setScalar(0.95); d.position.set(0, T ? 0.05 : 0.95, T ? 0.34 : 0.36); (T || m.rig.root).add(d); }
   d.userData.rest = d.position.clone(); m.door = d; m.shield = true; m.doorKick = 0;
+  if (m.ink) { const h = inkHull(d, m.ink.doorMat = inkLine(m.doorU)); if (h) m.ink.hulls.push(h); }
 }
 function shakeDoor(m, dt) {          // a shot thumps it back in his paws; it rattles and settles
   const d = m.door; if (!d || !(m.doorKick > 0)) return;
@@ -1419,6 +1510,7 @@ function giveGuitar(m) {             // into his hands: the socket his model has
   const G = new THREE.Group(), L = (gm && gm.length) || 0.55, bout = gm && gm.bout !== undefined ? gm.bout : -0.07; m.guitarMats = [];
   if (GUITAR.parts) {
     const k = L / GUITAR.len; for (const p of GUITAR.parts) { const mt = p.mat.clone(); if (mt.isMeshStandardMaterial) { mt.metalness = Math.min(mt.metalness, mt.metalnessMap ? 0.3 : 0.15); if (ENV) { mt.envMap = ENV; mt.envMapIntensity = 0.22; } } addBurn(mt, m.burnU); if (/string/i.test(mt.name) || /string/i.test(p.mat.name)) m.strings = mt; m.guitarMats.push(mt); const o = new THREE.Mesh(p.geo, mt); o.frustumCulled = false; o.scale.setScalar(k); if (!GUITAR.own) o.position.set(-GUITAR.x * k, bout - GUITAR.bout * k, -GUITAR.z * k); G.add(o); }
+    if (m.ink) for (const o of G.children.slice()) if (o.isMesh && !/string/i.test(o.material.name)) { const h = inkHull(o, m.ink.mat); if (h) m.ink.hulls.push(h); }
   } else { const mt = guitarMat.clone(); addBurn(mt, m.burnU); m.guitarMats.push(mt); const o = new THREE.Mesh(MG.guitar, mt); o.frustumCulled = false; const k = L / 0.96; o.scale.setScalar(k); o.position.y = bout + 0.12 * k; G.add(o); }
   if (!m.strings) m.strings = m.guitarMats[0]; m.stringsE = m.strings.emissive ? m.strings.emissive.clone() : null; sock.add(G); m.guitar = G;
 }
@@ -1562,9 +1654,22 @@ function addBurn(mat, U) {
     Object.assign(sh.uniforms, U);
     sh.vertexShader = 'varying vec3 vBurnP;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vBurnP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = BURN_HEAD + sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>' + BURN_BODY);
+    inkIn(sh);
   };
   mat.customProgramCacheKey = () => 'burn';
   mat.userData.burn = true;
+}
+function giveInk(m) {                // a line round a foe, and round whatever he's carrying (see giveDoor, giveGuitar)
+  const mat = inkLine(m.burnU, !m.def.wing), on = [];      // (the gamecock's armour's only his wings, and they glow by themselves)
+  m.rig.body.traverse(o => { if (o.isMesh && !/eye|mouth/i.test(o.name + ' ' + ((Array.isArray(o.material) ? o.material[0] : o.material).name || ''))) on.push(o); });
+  m.ink = { mat, w: m.def.boss ? 1.25 : 1, hulls: on.map(o => inkHull(o, mat)).filter(Boolean) };
+}
+function updateInk() {               // thinner the further off, none at all past a point, and only as much of it as there is of him
+  if (!INK.on) return;
+  for (const m of monsters) {
+    const I = m.ink; if (!I) continue; const p = m.root.position, d = Math.hypot(p.x - head.pos.x, p.z - head.pos.z), o = m.mat.transparent ? clamp((m.mat.opacity - 0.5) / 0.45, 0, 1) : 1, k = o * clamp(m.root.scale.x / m.scale, 0, 1) * clamp((INK.far - d) / 5, 0, 1);
+    I.mat.uniforms.uK.value = k * I.w; for (const q of [I.doorMat, I.iron]) if (q) q.uniforms.uK.value = k * I.w; for (const h of I.hulls) h.visible = k > 0.02;
+  }
 }
 function foeSize(def) { return def._size || (def._size = standinSize(def)); }   // the stand-in's size at scale 1 (a model is fitted to it)
 function igniteMonster(m, at, dur) { // set a foe burning outwards from a point (the shot that killed it)
@@ -1624,6 +1729,7 @@ class Monster {
     else { this.mat = new THREE.MeshLambertMaterial({ color: def.color, emissive: def.emissive }); this.rig = buildRig(def, this.mat, this.eyeMat); }
     this.burnU = { uBurnT: { value: 0 }, uBurnO: { value: new THREE.Vector3() }, uBurnR: { value: 1 }, uGold: { value: 0 } };   // this foe's own fire (see igniteMonster), and its armour's glow
     if (def.ai !== 'note') for (const mt of (mr ? this.mat.mats : [this.mat])) if (def.haint) addHaint(mt, this.burnU, this.haintU || (this.haintU = haintUniforms())); else if (def.wing) addWing(mt, this.burnU); else addBurn(mt, this.burnU);
+    if (mr && !def.ghost && !def.haint) giveInk(this);
     this.lastX = pos.x; this.lastZ = pos.z; this.gspd = 0;   // how fast it's actually covering ground, for pacing a model's run clip
     if (def.ghost || def.ai === 'stalker') { this.mat.transparent = true; this.mat.opacity = def.ghost ? 0.8 : 0.12; }
     const T = this.rig.torso;                                        // props ride the stand-in's chest, or a model's middle
@@ -5651,7 +5757,7 @@ function placeCigar() { cigar.obj.position.copy(CIG_POS); cigar.obj.rotation.set
 function kitMaterial(m) {
   const c = m.clone();
   if (c.isMeshStandardMaterial) { c.metalness = Math.min(c.metalness, c.metalnessMap ? 0.3 : 0.15); c.roughness = Math.max(c.roughness, 0.35); if (ENV) { c.envMap = ENV; c.envMapIntensity = 0.4; } }
-  return c;
+  return inkMat(c);
 }
 function fitKit(sc, size, along) {     // centre a model and scale it: its height to size, or (along) its long side, laid along -Z from 0 to -size
   const inner = new THREE.Group(); inner.add(sc); inner.updateMatrixWorld(true);
@@ -5663,7 +5769,7 @@ function fitKit(sc, size, along) {     // centre a model and scale it: its heigh
   const b = new THREE.Box3().setFromObject(outer), sz = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3());
   const k = size / Math.max(1e-4, along ? sz.z : sz.y);
   outer.scale.setScalar(k); outer.position.set(-c.x * k, -c.y * k, -c.z * k - (along ? size / 2 : 0));
-  outer.traverse(o => { if (!o.isMesh) return; o.frustumCulled = false; o.material = Array.isArray(o.material) ? o.material.map(kitMaterial) : kitMaterial(o.material); });
+  outer.traverse(o => { if (!o.isMesh) return; o.frustumCulled = false; o.material = Array.isArray(o.material) ? o.material.map(kitMaterial) : kitMaterial(o.material); }); if (along || size < KIT.jarH) inkAll(outer);
   return { g: outer, size: sz.multiplyScalar(k) };
 }
 function teaShader(mat) {               // above the tea line your jar shows as empty glass: pale and see-through
@@ -5676,7 +5782,7 @@ function teaShader(mat) {               // above the tea line your jar shows as 
       .replace('#include <dithering_fragment>', `#include <dithering_fragment>
         float th = dot(vTeaW - uTeaBase, uTeaUp) / uTeaH;
         if (th > uTeaFill * 0.84 + 0.04 && th < 0.86) { float l = dot(gl_FragColor.rgb, vec3(0.3, 0.59, 0.11));
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.6, 0.68, 0.66) * (0.55 + l), 0.85); gl_FragColor.a *= 0.38; }`);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.6, 0.68, 0.66) * (0.55 + l), 0.85); gl_FragColor.a *= 0.38; }`); inkIn(s, true);
   };
   mat.transparent = true; mat.needsUpdate = true;
 }
@@ -6158,8 +6264,8 @@ function wBake(parts, seed = 1) {
   out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   return out;
 }
-const wMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-const wMatNight = new THREE.MeshLambertMaterial({ vertexColors: true, color: 0xc4c4c4 });      // scenery: a shade darker than the props you shoot
+const wMat = inkMat(new THREE.MeshLambertMaterial({ vertexColors: true }));
+const wMatNight = inkMat(new THREE.MeshLambertMaterial({ vertexColors: true, color: 0xc4c4c4 }));      // scenery: a shade darker than the props you shoot
 const wGlassMats = {};
 const wGlassMat = op => wGlassMats[op] || (wGlassMats[op] = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: op, depthWrite: false, emissive: 0x05080c }));
 const wGlow = new THREE.MeshBasicMaterial({ vertexColors: true });                                  // a lit window, coals through a barrel's holes
@@ -6430,7 +6536,7 @@ function worldMat(m0, def, set) {
   if (def.glass) { m.transparent = true; m.opacity = def.glassModel ?? def.glass; m.depthWrite = false; }
   if (def.glint && m.emissive) m.emissive.setHex(def.glint);                // cobalt glass catching the moon: findable in the dark, never red or amber   // a model's contents are on its surface: only a hint of glass, or they fade
   if (m.color && set === 'scene') m.color.multiplyScalar(def.dim || 0.72);      // it's the middle of the night out there
-  return m;
+  return inkMat(m, m.transparent);
 }
 function modelTpl(set, kind, sc) {
   const def = defOf(set, kind), parts = []; sc.updateMatrixWorld(true);
@@ -6651,6 +6757,10 @@ function scenePlaces() {    // x to your right, z behind you (the front road run
 function placeMatrix(pl, out = new THREE.Matrix4()) {
   return out.compose(wA.set(pl.x, pl.y, pl.z), wQ.setFromEuler(wE.set(pl.pitch, pl.yaw, pl.roll, 'YXZ')), wB.setScalar(pl.s));
 }
+function inkScene(pt, mats) {         // a line round the scenery that's near enough to show one
+  const g = inkGeo(pt.geo), c = pt.geo.boundingSphere.center, near = mats.filter(m => { wA.copy(c).applyMatrix4(m); return Math.hypot(wA.x, wA.z) < INK.scene; }); if (!g || !near.length) return;
+  const im = new THREE.InstancedMesh(g, INK.mat || (INK.mat = inkLine()), near.length); near.forEach((m, i) => im.setMatrixAt(i, m)); im.computeBoundingSphere(); im.userData.ink = true; im.visible = INK.on; scn.group.add(im); scn.meshes.push(im);
+}
 function clearScenery() {
   for (const m of scn.meshes) { if (m.parent) m.parent.remove(m); if (m.isMesh && m.geometry && !m.isInstancedMesh) { m.geometry.dispose(); if (m.material.map) m.material.map.dispose(); m.material.dispose(); } if (m.isInstancedMesh) m.dispose(); }
   scn.meshes.length = 0; scn.cols.length = 0; scn.fire = null; scn.built = false; fireLight.intensity = 0; scn.spots = {};
@@ -6666,7 +6776,7 @@ function buildScenery() {
       const im = new THREE.InstancedMesh(pt.geo, pt.mat, mats.length);
       im.userData.kind = kind;
       mats.forEach((m, i) => im.setMatrixAt(i, m)); im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere();
-      scn.group.add(im); scn.meshes.push(im);
+      scn.group.add(im); scn.meshes.push(im); if (!def.far && inkable(pt.mat)) inkScene(pt, mats);
     }
     if (tpl.words) mats.forEach(m => { const wm = wordsMesh(tpl.words, tpl.ink); wm.matrixAutoUpdate = false; wm.matrix.copy(m); scn.group.add(wm); scn.meshes.push(wm); });
     if (def.hit) {
@@ -6740,7 +6850,7 @@ function placeTree() {
   brk.tree = null; const L = brk.layout; if (!L || !L.tree) return;
   const tpl = tplFor('props', 'bottletree'), g = new THREE.Group();
   g.position.set(L.tree.x, 0, L.tree.z); g.rotation.y = L.tree.yaw;
-  for (const pt of tpl.parts) g.add(new THREE.Mesh(pt.geo, pt.mat));
+  for (const pt of tpl.parts) { const o = new THREE.Mesh(pt.geo, pt.mat); g.add(o); if (inkable(pt.mat)) inkHull(o); }
   brk.root.add(g); brk.root.updateMatrixWorld(true);
   const tips = (tpl.pts.tips || []).map(v => {             // a bottle slid over each branch tip, neck to the trunk
     const dir = new THREE.Vector3(v.x, 0, v.z).normalize().multiplyScalar(Math.cos(0.72)).setY(Math.sin(0.72)).normalize().applyAxisAngle(UP, L.tree.yaw);
@@ -6756,6 +6866,7 @@ function addProp(kind, at, o = {}) {
   for (const pt of tpl.parts) vis.add(new THREE.Mesh(pt.geo, pt.mat));
   if (o.hang) vis.position.y = -tpl.box.max.y - 0.005;      // it hangs from its top
   pivot.add(vis); g.add(pivot); brk.root.add(g);
+  for (const o of vis.children.slice()) if (inkable(o.material)) inkHull(o);
   const p = { kind, def, tpl, g, pivot, vis, hits: def.hits, broken: false, hang: !!o.hang, pop: o.pop ? -Math.random() * 0.3 : 1, jolt: 0, jx: 0, jz: 0, sw: rand(0, 6), kick: 0,
     inv: new THREE.Matrix4(), box: tpl.box.clone().expandByScalar(def.pad ?? 0.025), lamp: null };
   if (o.pop) g.scale.setScalar(0.001);
@@ -7088,7 +7199,7 @@ function worldCalibrate() {               // the crossroads is laid out round yo
     worldWarmed = true;
     const tmp = [];
     try {
-      for (const k of Object.keys(PROP_DEFS)) for (const pt of tplFor('props', k).parts) { const m = new THREE.Mesh(pt.geo, pt.mat); m.position.set(0, -40, 0); scene.add(m); tmp.push(m); }
+      for (const k of Object.keys(PROP_DEFS)) for (const pt of tplFor('props', k).parts) { const m = new THREE.Mesh(pt.geo, pt.mat); m.position.set(0, -40, 0); scene.add(m); tmp.push(m); if (inkable(pt.mat)) inkHull(m); }
       for (const s of [flameMat, haloMat, haintMat]) { const sp = new THREE.Sprite(s); sp.position.set(0, -40, 0); scene.add(sp); tmp.push(sp); }
       coinMesh.count = 1; debMeshes.forEach(m => m.count = 1);
       const was = brk.root.visible; brk.root.visible = true; renderer.compile(scene, camera); brk.root.visible = was;
@@ -7319,7 +7430,7 @@ const WM0 = {}, wMat0 = hex => WM0[hex] || (WM0[hex] = new THREE.MeshLambertMate
 
 // ---- the goods, laid out to be looked at: what each kind of thing is, at a glance
 function hvCoil(R0, R1, y0, y1, n, c = [0xcaa862, 0xb8945a, 0x8f5f38]) { return Array.from({ length: n }, (_, i) => wp(wTorus(lerp(R0, R1, i / Math.max(1, n - 1)), 0.0068, Math.PI * 2, 5, 20), i % 4 === 2 ? c[2] : c[i % 2], [0, lerp(y0, y1, i / Math.max(1, n - 1)), 0], [Math.PI / 2, 0, 0])); }
-const HV_GOODS = {}, hvGood = kind => { const g = (HV_GOODS[kind] || (HV_GOODS[kind] = hvGoods(kind))).clone(); g.visible = true; return g; };
+const HV_GOODS = {}, hvGood = kind => { const g = (HV_GOODS[kind] || (HV_GOODS[kind] = inkAll(hvGoods(kind), true))).clone(); g.visible = true; return g; };
 function hvGoods(kind) {
   const g = new THREE.Group(), add = (parts, seed, mat) => { const m = new THREE.Mesh(hBake(parts, seed), mat || wMat); g.add(m); return m; };
   if (kind === 'rapid') {               // a box of forty-fives with the lid off
@@ -7400,7 +7511,7 @@ function hvLantern(H, g, x, y, z, s = 1, hook) {       // your lantern, lit. hoo
   return o;
 }
 function hvCandle(H, g, x, y, z, h) { g.add(hvPart([wp(wCyl(0.014, 0.017, h, 10), 0xeee0bc, [x, y + h / 2, z]), wp(wCyl(0.032, 0.026, 0.010, 14), 0x8a6a44, [x, y + 0.005, z]), wp(wCyl(0.0012, 0.0012, 0.012, 4), 0x1b1410, [x, y + h + 0.005, z])], 96)); const f = new THREE.Sprite(flameMat), a = new THREE.Sprite(haloMat); f.position.set(x, y + h + 0.026, z); a.position.copy(f.position); f.scale.set(0.022, 0.044, 1); a.scale.setScalar(0.42); f.renderOrder = 23; g.add(f, a); H.lamps.push({ fl: f, ha: a, ph: x * 9, small: true }); }
-const HV_WHO = {}, hvWho = k => HV_WHO[k] || (HV_WHO[k] = k === 'rabbit' ? buildRabbit() : buildCooter());
+const HV_WHO = {}, hvWho = k => { if (!HV_WHO[k]) { HV_WHO[k] = k === 'rabbit' ? buildRabbit() : buildCooter(); inkAll(HV_WHO[k].root, true); } return HV_WHO[k]; };
 const HV_STALL = { w: 1.86, z: -1.27, y: 0.80, goods: [-0.62, -0.31, 0, 0.31, 0.62] };        // the counter you're served across
 
 function buildHaven(place, vr) {
@@ -7682,7 +7793,7 @@ function updateHavenScene(dt, t) {     // the place itself: flames, quilts, ligh
 }
 
 // ---- made ready early: the slow parts on the title screen a piece at a time, the rest when you face your front, so nothing catches when you arrive
-const HV_WARM = [() => hvWho('cooter'), () => hvWho('rabbit'), ...[21, 34, 55, 13, 89, 144].map(q => () => hvQuiltTex(q)), () => hvGroundTex('yard'), () => hvGroundTex('store'), () => hvStripeTex(), ...['rapid', 'toss', 'smoke', 'tea', 'abil', 'tech', 'bowl'].map(k => () => HV_GOODS[k] || (HV_GOODS[k] = hvGoods(k)))];
+const HV_WARM = [() => hvWho('cooter'), () => hvWho('rabbit'), ...[21, 34, 55, 13, 89, 144].map(q => () => hvQuiltTex(q)), () => hvGroundTex('yard'), () => hvGroundTex('store'), () => hvStripeTex(), ...['rapid', 'toss', 'smoke', 'tea', 'abil', 'tech', 'bowl'].map(k => () => HV_GOODS[k] || (HV_GOODS[k] = inkAll(hvGoods(k), true)))];
 function havenWarm() { const f = HV_WARM[haven.warm++]; if (!f) { z2Warm(); return; } try { const r = f(); if (r && r.isTexture) renderer.initTexture(r); } catch (e) { /* made when it's needed instead */ } setTimeout(havenWarm, 70); }
 function havenReady() {
   for (const p of ['yard', 'store']) { const H = havenGet(p); H.g.visible = false; const G = Object.values(HV_GOODS); for (const o of G) scene.add(o); renderer.compile(H.g, camera, scene); for (const o of G) { renderer.compile(o, camera, scene); scene.remove(o); } H.g.traverse(o => { for (const m of [].concat(o.material || [])) if (m.map) renderer.initTexture(m.map); }); }
@@ -8041,6 +8152,7 @@ function addHaint(mat, U, HU) {
     Object.assign(sh.uniforms, U, HU);
     sh.vertexShader = 'varying vec3 vBurnP;\nvarying float vHy;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vBurnP = (modelMatrix * vec4(transformed, 1.0)).xyz; vHy = position.y;');
     sh.fragmentShader = BURN_HEAD + HAINT_HEAD + sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>' + HAINT_BODY + BURN_COLD);
+    inkIn(sh);
   };
   mat.customProgramCacheKey = () => 'haint'; mat.userData.burn = true;
 }
@@ -8101,6 +8213,7 @@ function addWing(mat, U) {
     Object.assign(sh.uniforms, U);
     sh.vertexShader = 'attribute float aMask; varying float vMask; varying vec3 vBurnP;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vBurnP = (modelMatrix * vec4(transformed, 1.0)).xyz; vMask = aMask;');
     sh.fragmentShader = BURN_HEAD + 'varying float vMask;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>' + WING_BODY);
+    inkIn(sh);
   };
   mat.customProgramCacheKey = () => 'wing'; mat.userData.burn = true;
 }
@@ -8697,6 +8810,7 @@ function addForge(mat, U) {
     Object.assign(sh.uniforms, U);
     sh.vertexShader = 'varying vec3 vBurnP;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vBurnP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = FORGE_HEAD + BURN_HEAD + sh.fragmentShader.replace('#include <emissivemap_fragment>', FORGE_BODY + BURN_BODY);
+    inkIn(sh);
   };
   mat.customProgramCacheKey = () => 'forge'; mat.userData.burn = true;
 }
@@ -8711,7 +8825,7 @@ class Harness {
     this.m = m; this.A = A; this.mat = A.mat.clone(); this.mat.metalness = 0.62; this.mat.roughness = 1; if (ENV) { this.mat.envMap = ENV; this.mat.envMapIntensity = 0.55; }
     const B = m.burnU; this.U = { uBurnT: B.uBurnT, uBurnO: B.uBurnO, uBurnR: B.uBurnR, uGold: { value: 0 }, uFC: { value: MOODS[1].col.clone() }, uFA: { value: 1.2 }, uFB: { value: 0 }, uFH: { value: 0 }, uFF: { value: 0 }, uFP: { value: new THREE.Vector3(0, -9, 0) }, uFT: hellU.uT }; addForge(this.mat, this.U);
     this.bones = A.pieces.map(() => { const b = new THREE.Bone(); b.matrixAutoUpdate = false; b.matrixWorldAutoUpdate = false; b.matrixWorld.makeScale(0, 0, 0); return b; });
-    this.mesh = new THREE.SkinnedMesh(A.geo, this.mat); this.mesh.frustumCulled = false; this.mesh.bind(new THREE.Skeleton(this.bones, this.bones.map(() => new THREE.Matrix4())), new THREE.Matrix4()); scene.add(this.mesh);
+    this.mesh = new THREE.SkinnedMesh(A.geo, this.mat); this.mesh.frustumCulled = false; this.mesh.bind(new THREE.Skeleton(this.bones, this.bones.map(() => new THREE.Matrix4())), new THREE.Matrix4()); scene.add(this.mesh); if (m.ink) { m.ink.iron = inkLine(this.U); const h = inkHull(this.mesh, m.ink.iron); if (h) m.ink.hulls.push(h); }
     const bone = n => m.rig.body.getObjectByName(n);
     this.p = A.pieces.map((d, i) => { const z = d.size, thin = z[0] < z[1] ? (z[0] < z[2] ? 0 : 2) : z[1] < z[2] ? 1 : 2; return { d, i, a: bone(d.bones[0]), b: bone(d.bones[d.bones.length - 1]), st: 'off', pos: new THREE.Vector3(), q: new THREE.Quaternion(), v: new THREE.Vector3(), w: new THREE.Vector3(), s: 1, t: 0, at: 0, from: new THREE.Vector3(), fq: new THREE.Quaternion(), thin, half: Math.max(0.02, z[thin] * 0.5), r: 0.3 * Math.max(...z), seed: Math.random() * 9 }; });
     this.by = Object.fromEntries(this.p.map(p => [p.d.name, p])); this.heat = 0; this.S = 1; this.tint = [1, 1, 1];
@@ -8996,7 +9110,7 @@ function resetHands() {
 }
 function clearArena() {
   z2Clear2();
-  for (const m of monsters) { scene.remove(m.root); if (m.dv && m.dv.H) m.dv.H.dispose(); if (m.spotMeshes) for (const sp of m.spotMeshes) scene.remove(sp); m.mat.dispose(); if (m.door) m.doorMat.dispose(); if (m.guitarMats) for (const x of m.guitarMats) x.dispose(); if (m.rig.sprite) m.rig.sprite.material.dispose(); if (m.rig.eyes) for (const e of m.rig.eyes) e.dispose(); } monsters.length = 0; clearHeaps();
+  for (const m of monsters) { scene.remove(m.root); if (m.dv && m.dv.H) m.dv.H.dispose(); if (m.spotMeshes) for (const sp of m.spotMeshes) scene.remove(sp); m.mat.dispose(); if (m.ink) for (const q of [m.ink.mat, m.ink.doorMat, m.ink.iron]) if (q) q.dispose(); if (m.door) m.doorMat.dispose(); if (m.guitarMats) for (const x of m.guitarMats) x.dispose(); if (m.rig.sprite) m.rig.sprite.material.dispose(); if (m.rig.eyes) for (const e of m.rig.eyes) e.dispose(); } monsters.length = 0; clearHeaps();
   for (const g of thrownGuns) g.dispose(); thrownGuns.length = 0;
   for (const d of doves) scene.remove(d.root); doves.length = 0;
   for (const p of props) { scene.remove(p.mesh); p.mesh.material.dispose(); } props.length = 0;
@@ -9261,7 +9375,7 @@ function updateMonsters(gdt) {
       }
     }
   }
-  for (let i = monsters.length - 1; i >= 0; i--) if (monsters[i].remove) { const m = monsters[i]; scene.remove(m.root); if (m.dv && m.dv.H) m.dv.H.dispose(); if (m.spotMeshes) for (const sp of m.spotMeshes) scene.remove(sp); m.mat.dispose(); if (m.door) m.doorMat.dispose(); if (m.guitarMats) for (const x of m.guitarMats) x.dispose(); if (m.rig.sprite) m.rig.sprite.material.dispose(); if (m.rig.eyes) for (const e of m.rig.eyes) e.dispose(); monsters.splice(i, 1); }
+  for (let i = monsters.length - 1; i >= 0; i--) if (monsters[i].remove) { const m = monsters[i]; scene.remove(m.root); if (m.dv && m.dv.H) m.dv.H.dispose(); if (m.spotMeshes) for (const sp of m.spotMeshes) scene.remove(sp); m.mat.dispose(); if (m.ink) for (const q of [m.ink.mat, m.ink.doorMat, m.ink.iron]) if (q) q.dispose(); if (m.door) m.doorMat.dispose(); if (m.guitarMats) for (const x of m.guitarMats) x.dispose(); if (m.rig.sprite) m.rig.sprite.material.dispose(); if (m.rig.eyes) for (const e of m.rig.eyes) e.dispose(); monsters.splice(i, 1); }
 }
 function updateHead() {
   camera.updateMatrixWorld();
@@ -9385,7 +9499,7 @@ function loop() {
     updateRapid(dt, t);                // rapid fire's bar
     updateKit(dt, t);                  // the jar on your belt, the lighter, the cigar
     updateGame(dt, gdt, t);
-    updateMonsters(gdt); updateHeaps(gdt); updateHell(gdt, dt); devilTalk(dt);
+    updateMonsters(gdt); updateInk(); updateHeaps(gdt); updateHell(gdt, dt); devilTalk(dt);
     updateWorld(gdt, dt, t);           // props, scenery fire, coins, debris, haints, the night's sounds
     updateBullets(gdt); updateEmpFx(gdt); flushDmg();
     updateThrown(gdt); updateFoeStatus(gdt); updateDials();
@@ -9423,7 +9537,7 @@ window.GUNFU = { zone2: { ZONE2, HALL, HALL_L, Z2T, Z2FOES, Z2WAVES, Z2CAP, Z2, 
   goZone, z2Config, Z2LATE, Z2FRESH, Z2_MAKE, Z2_WARM, devilBeat, dealAhead, START, LAST_WAVE, say, VO, VLINES, pickTake, dryNag, SFXF, SFX_DEFS, MTYPES, AREA1, waveConfig, startRun, startBoss, enterJuke, jukePick, juke, FOE_MODELS, spawnAt, killMonster, bossDown, igniteMonster, hitFlinch, playClip, attackPace, breakCharge, collapseRawHead, HELL, FIGHT, SUITS, MOODS, lanes, train, wagon, paintCoach, dome, RenderTarget: THREE.WebGLRenderTarget, trainOff, callTrain, openLane, strike, shockwave, flames, DV, DWORDS, DSETS, devilSay, devilTrick, setMood, stripArmor, sigil,
   endRun, clockText, SONGS, SPECIAL, jukeInfo: jukeCardInfo,
   kit: { KIT, tea, lighter, cigar, body, pourTea, takeTea, teaBack, takeLighter, lighterAway, lightCigar, deskKit, freeHand, smokeFx, cigarReady, startSmokeTime, endBulletTime },
-  deck: { DECK, LINES, TECH, TK, GATE_CATS, CATS, lvl, te, gain, raiseLine, dealPacks, holdPack, showPacks, packWorth, techsLeft, boonsLeft, techActive, dmgMult, RAPID, rapidBuild, stunMonster, repelFoe, isSkillShot, hudTags, drawHUD, bullets, packPlane, drawPackCard, drawPackHead, PACK },
+  deck: { DECK, LINES, TECH, TK, GATE_CATS, CATS, lvl, te, gain, raiseLine, dealPacks, holdPack, showPacks, packWorth, techsLeft, boonsLeft, techActive, dmgMult, RAPID, rapidBuild, stunMonster, repelFoe, isSkillShot, hudTags, drawHUD, bullets, packPlane, drawPackCard, drawPackHead, PACK }, INK, setInk, updateInk, inkGeo,
   world: { brk, scn, haints, coins, debris, amb, PROP_DEFS, SCENE_DEFS, TPL, WMODELS, WLOADED, tplFor, refreshProps, addProp, breakProp, hitProp, spillCoins, spawnHaint, buildScenery, segHitWorld, fireLight } };
 </script>
 </body>
