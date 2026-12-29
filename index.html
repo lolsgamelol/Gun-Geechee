@@ -73,7 +73,7 @@
     <li><b>Five hearts.</b> The little ones take a quarter of a heart, the quick ones a half, most take one, and what hits hard takes <b>two</b>.</li>
     <li><b>Rapid fire.</b> Keep the trigger held and the gun empties itself, fast, with a wider aim. It runs off a bar, on the side of your gun and on your card. The bar fills by itself, and headshots and <b>skill shots</b> put some back. (A skill shot: hit a foe within 0.3 s of your sights landing on it, don't miss after that, and kill it within 0.7 s.)</li>
     <li><b>Gun toss.</b> Swing your arm forward, fast, and lift your finger off the grip (keep hold of the controller). Too gentle and the gun only drops. Thrown, it flies half way down the road, stuns whoever it hits for a second, and is hard on armour.</li>
-    <li><b>Gold means armour.</b> Buh Bear's barn door and the iron hog's plates soak up body shots until they break. Headshots get past it, and three thrown guns will have a barn door down.</li>
+    <li><b>Gold means armour.</b> The red bar over a foe's head is its health, and a gold bar on top of that is its armour. Buh Bear's barn door and the iron hog's plates soak up body shots until they break. Headshots get past it, and three thrown guns will have a barn door down.</li>
     <li><b>Smoke time.</b> Let go of both guns and <b>pull both triggers</b>. A cigar lights itself, the world slows down until it burns out, and your guns jump back into your hands. You can't drop them while it lasts, and one that runs dry spins round and fills itself. Ten seconds later there's another cigar.</li>
     <li><b>Sweet tea.</b> The jar on your belt pours itself a gulp every 20 seconds of a fight, and <b>one gulp mends one heart</b>. With a free hand, squeeze the grip at your hip to take it and hold it to your lips (it hangs on whichever hip you pick below, or let go of it by your other hip to move it). A hand holding the jar can't catch: the gun bounces off and turns up once it's free.</li>
     <li><b>Packs.</b> Before the first wave, and after every one, you're offered three packs and take one. There are three cards in each: a <b>boon</b>, a <b>bane</b>, and another boon or a <b>technique</b>. Boons in rapid fire, gun toss, smoke time or sweet tea are what get you offered its techniques.</li>
@@ -84,6 +84,7 @@
     <label><input type="checkbox" id="optMusic" checked> Music</label>
     <label><input type="checkbox" id="optDoves" checked> Crows in smoke time</label>
     <label><input type="checkbox" id="optInk" checked> Cartoon ink</label>
+    <label><input type="checkbox" id="optBars" checked> Foes' health bars</label>
     <label><input type="checkbox" id="optFilm" checked> Old film look</label>
     <label><input type="checkbox" id="optMotion" checked> Elevator motion</label>
     <label><input type="checkbox" id="optVoice" checked> Narrator</label>
@@ -389,8 +390,8 @@ const reloadsOn = () => game.state === 'intro' || game.state === 'wave' || game.
 
 // ---------------------------------------------------------------- menu / options
 const $ = id => document.getElementById(id);
-const opts = { laser: true, music: true, doves: true, film: true, motion: true, narrator: true, ink: true };
-for (const [k, id] of [['laser', 'optLaser'], ['music', 'optMusic'], ['doves', 'optDoves'], ['film', 'optFilm'], ['motion', 'optMotion'], ['narrator', 'optVoice'], ['ink', 'optInk']]) {
+const opts = { laser: true, music: true, doves: true, film: true, motion: true, narrator: true, ink: true, bars: true };
+for (const [k, id] of [['laser', 'optLaser'], ['music', 'optMusic'], ['doves', 'optDoves'], ['film', 'optFilm'], ['motion', 'optMotion'], ['narrator', 'optVoice'], ['ink', 'optInk'], ['bars', 'optBars']]) {
   const el = $(id); opts[k] = el.checked; el.addEventListener('change', () => { opts[k] = el.checked; if (k === 'narrator' && !opts.narrator) hushNarrator(); if (k === 'ink') setInk(opts.ink); });
 }
 let best = 0;
@@ -2307,7 +2308,7 @@ function collapseRawHead(m) {
   setBones(m, false); m.setState('collapse'); sfx.bones(m.root.position);
   const c = m.capB; for (let i = 0; i < 40; i++) featherFx.emit(c.x + rand(-0.4, 0.4), rand(0.2, 1), c.z + rand(-0.4, 0.4), rand(-3, 3), rand(1, 4), rand(-3, 3), 0.85, 0.8, 0.68, rand(0.04, 0.08), rand(0.8, 1.5), 9.8, 1.0);
   for (const i of shuffle([0, 1, 2, 3]).slice(0, 2)) spawnMonster('crawler', i);
-  popup('SHOOT THE SKULL!', PV.copy(m.headPos).setY(m.headPos.y + 0.5), PAL.oxLight, 1.2);
+  popup('SHOOT THE SKULL!', overHead(m, 0.5), PAL.oxLight, 1.2);
 }
 function layClutch(m) {
   for (let i = 0; i < 3; i++) {
@@ -2952,7 +2953,7 @@ function popup(text, pos, color, scale = 1) {     // stamped wood-type words in 
   p.mesh.position.copy(pos); p.mesh.visible = true; p.t = 0; p.dur = 0.95; p.scale = scale;
 }
 const dmgPops = [], dmgQ = new Map(), DMG_J = new THREE.Vector3(); let dmgIdx = 0;
-for (let i = 0; i < 20; i++) { const p = canvasPlane(0.28, 0.14, 192, 96, 1006); p.mesh.visible = false; scene.add(p.mesh); dmgPops.push(Object.assign(p, { t: 0, big: 1 })); }
+for (let i = 0; i < 20; i++) { const p = canvasPlane(0.28, 0.14, 192, 96, 1006); p.mesh.visible = false; scene.add(p.mesh); dmgPops.push(Object.assign(p, { t: 0, big: 1, o: new THREE.Vector3(), out: new THREE.Vector3() })); }
 function queueDmg(m, v, pos, o, armour) {        // gathered over a frame, then shown by flushDmg
   if (!(v > 0) || !pos) return;
   const q = dmgQ.get(m), big = !!(o.emp || o.silver);
@@ -2967,10 +2968,82 @@ function flushDmg() {
     c.clearRect(0, 0, 192, 96); c.textAlign = 'center'; c.textBaseline = 'middle';
     const sz = fitFont(c, txt, 900, q.rust ? 50 : q.head || q.emp ? 82 : 66, 180);
     outlinedText(c, txt, 96, 50, col, PAL.ink, Math.max(6, sz * 0.15)); p.tex.needsUpdate = true;
-    p.mesh.position.copy(q.pos).add(DMG_J.set(rand(-0.16, 0.16), 0.1, rand(-0.16, 0.16)));
+    p.o.copy(q.pos).add(DMG_J.set(rand(-0.16, 0.16), 0.1, rand(-0.16, 0.16))); p.out.set(0, 0, 0); p.mesh.position.copy(p.o);
     p.mesh.visible = true; p.t = 0; p.big = q.head || q.emp ? 1.25 : 1;
+    const b = m.bar; if (opts.bars && b && b.k > 0.1 && b.wide) {      // it's got a bar over its head: off to one side of that, this side then the other
+      const P = m.root.position, side = b.side = -(b.side || (Math.random() < 0.5 ? 1 : -1)), rx = -(P.z - head.pos.z) / (b.d || 1), rz = (P.x - head.pos.x) / (b.d || 1);
+      p.o.copy(q.pos); p.o.y += 0.1; const at = (q.pos.x - P.x - b.x) * rx + (q.pos.z - P.z - b.z) * rz, go = side * (b.wide * 0.5 + 0.09 * p.big * clamp(b.d / 2.2, 0.8, 3.4) + 0.02) - at; p.out.set(rx * go, 0, rz * go);
+    }
   }
   dmgQ.clear();
+}
+// ---------------------------------------------------------------- what a foe's got left: a red bar over its head, and a gold one on top of that if it's wearing armour
+// The tougher the foe, the longer the bar. A cream streak shows what your last shot took. One mesh draws them all. (A boss has the big one instead.)
+const bars = (() => {
+  const N = 48, g = new THREE.InstancedBufferGeometry(), q = new THREE.PlaneGeometry(1, 1), at = {};
+  g.setIndex(q.index); g.setAttribute('position', q.attributes.position);
+  for (const k of ['aPos', 'aSize', 'aVal', 'aFx']) g.setAttribute(k, at[k] = new THREE.InstancedBufferAttribute(new Float32Array(N * 4), 4).setUsage(THREE.DynamicDrawUsage));
+  const mat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uEye: { value: head.pos } },
+    vertexShader: `attribute vec4 aPos, aSize, aVal, aFx; uniform vec3 uEye; varying vec2 vQ; varying vec4 vS, vV, vF; varying float vA;
+void main() {
+  float w = aSize.x, h = aSize.y, pad = h * 0.7; vec3 z = normalize(uEye - aPos.xyz), x = normalize(cross(vec3(0.0, 1.0, 0.0), z)), y = cross(z, x);
+  vQ = vec2(position.x * (w + 2.0 * pad), mix(-0.5 * h - pad, h * (0.5 + 1.34 * step(0.01, aSize.z)) + pad, position.y + 0.5)); vS = aSize; vV = aVal; vF = aFx; vA = aPos.w;
+  gl_Position = projectionMatrix * viewMatrix * vec4(aPos.xyz + x * vQ.x + y * vQ.y, 1.0);
+}`,
+    fragmentShader: `varying vec2 vQ; varying vec4 vS, vV, vF; varying float vA;
+vec4 bar(vec2 p, vec2 b, float f, float was, vec3 full, vec3 gone, float hit, float px) {
+  vec2 q = abs(p) - b + b.y * 0.5; float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - b.y * 0.5, o = max(b.y * 0.3, 1.3 * px);      // a rounded bar, and the ink round it
+  float x = p.x / b.x * 0.5 + 0.5, e = 0.5 * px / b.x, a = 1.0 - smoothstep(o - px, o, d), on = 1.0 - smoothstep(-px, 0.0, d);
+  vec3 c = mix(gone, vec3(0.97, 0.90, 0.74), (1.0 - smoothstep(was - e, was + e, x)) * step(0.002, was));
+  c = mix(c, full * mix(0.80, 1.14, smoothstep(-0.5, 0.6, p.y / b.y)), (1.0 - smoothstep(f - e, f + e, x)) * step(0.002, f));
+  return vec4(mix(vec3(0.055, 0.04, 0.03), mix(c, vec3(1.0, 0.97, 0.88), hit), on), a);
+}
+void main() {
+  float px = max(length(vec2(dFdx(vQ.y), dFdy(vQ.y))), 1e-5); vec2 b = 0.5 * vS.xy;
+  vec4 c = bar(vQ, b, vV.x, vV.y, mix(vec3(0.86, 0.23, 0.17), vec3(0.50, 0.58, 0.62), vF.z), vec3(0.25, 0.085, 0.065), vF.x, px);
+  if (vS.z > 0.01) { vec4 g = bar(vQ - vec2(0.0, 1.34 * vS.y), vec2(b.x, b.y * vS.z), vV.z, vV.w, vec3(0.93, 0.69, 0.23) * vF.w, vec3(0.26, 0.18, 0.07), vF.y, px); c = vec4(mix(c.rgb, g.rgb, g.a), max(c.a, g.a)); }
+  c.a *= vA; if (c.a < 0.01) discard; gl_FragColor = c;
+}` });
+  const mesh = new THREE.Mesh(g, mat); mesh.frustumCulled = false; mesh.visible = false; mesh.renderOrder = 26; scene.add(mesh);
+  return { mesh, g, at, N, list: [] };
+})();
+// how high each one's ears, horns or load come as it runs at you, times its scale (measured on the models)
+const CROWN = { wolf: 1.54, hound: 1.21, bear: 1.53, hog: 1.0, fox: 1.64, weevil: 0.32, painter: 0.67, buzzard: 0.36, rat: 0.55, packrat: 0.85, haint: 1.85, gamecock: 1.0 };
+function barTop(m) {
+  const R = m.bodyR * 1.3, hd = m.headPos.y + m.headR * 1.25, c = CROWN[m.def.model];
+  return c && !m.path ? Math.max(hd, m.root.position.y + c * m.root.scale.x) : Math.max(hd, m.capA.y + R, m.capB.y + R);      // (a rat on a post isn't the right way up)
+}
+function barShown(m) {               // how much of it there is to see: none while it's hiding or done for, half a haint while you can't hurt it
+  if (m.dead || !m.root.visible) return 0; const k = clamp(m.root.scale.x / m.scale, 0, 1);
+  if (m.haintU) return k * m.haintU.uFade.value * (m.thin && !z2Silver ? 0.45 : 1);
+  return m.def.ai === 'stalker' ? k * clamp((m.mat.opacity - 0.35) / 0.35, 0, 1) : k;
+}
+const put4 = (a, j, x, y, z, w) => { a[j] = x; a[j + 1] = y; a[j + 2] = z; a[j + 3] = w; };
+function updateBars(dt) {
+  const L = bars.list, { aPos, aSize, aVal, aFx } = bars.at; L.length = 0;
+  if (opts.bars) for (const m of monsters) {
+    const D = m.def; if (D.boss || D.ghost || D.ai === 'note') continue;
+    const P = m.root.position, H = m.headPos, f = clamp(m.hp / m.maxHP, 0, 1), a = m.armorMax > 0 ? clamp(m.armorHP / m.armorMax, 0, 1) : 0, x = (H.x - P.x) * 0.5, y = barTop(m) - P.y, z = (H.z - P.z) * 0.5;
+    let b = m.bar; const S = 1 - Math.exp(-6 * dt); if (!b) b = m.bar = { f, was: f, hold: 0, hit: 0, a, awas: a, ahold: 0, ahit: 0, arm: a > 0 ? 1 : 0, k: 0, x, y, z, d: 0, w: D.rig === 'weevil' ? 0.5 : clamp(0.72 + 0.19 * Math.log2(m.maxHP / 1.5), 0.75, 1.45) };
+    if (f < b.f) { b.hold = 0.3; if (b.f - f > 0.02) b.hit = 1; } if (a < b.a) { b.ahold = 0.3; if (b.a - a > 0.02) b.ahit = 1; } b.f = f; b.a = a;
+    if (b.hold > 0) b.hold -= dt; else b.was = Math.max(f, b.was - 2.4 * dt); if (b.ahold > 0) b.ahold -= dt; else b.awas = Math.max(a, b.awas - 2.4 * dt); b.was = Math.max(b.was, f); b.awas = Math.max(b.awas, a);
+    b.hit = Math.max(0, b.hit - 9 * dt); b.ahit = Math.max(0, b.ahit - (a > 0 ? 9 : 4) * dt); if (!(a > 0)) b.arm = Math.max(0, b.arm - 4 * dt);      // broken: it flashes and it's gone
+    b.x += (x - b.x) * S; b.y += (y - b.y) * S; b.z += (z - b.z) * S; b.k = damp(b.k, barShown(m), m.dead ? 5 : 12, dt); b.d = Math.hypot(P.x - head.pos.x, P.z - head.pos.z);
+    if (b.k > 0.02) L.push(m);
+  }
+  L.sort((p, q) => q.bar.d - p.bar.d); const n = Math.min(L.length, bars.N), o = L.length - n;      // the nearest drawn last, over the ones behind
+  for (let i = 0; i < n; i++) {
+    const m = L[i + o], b = m.bar, P = m.root.position, d = Math.max(0.6, b.d), near = clamp(d / 3, 0.5, 1), h = Math.max(0.05 * near, d * 0.0052) * (b.w < 0.6 ? 0.75 : 1), w = b.w * Math.max(0.42 * near, d * 0.034), j = i * 4;
+    V1.set(P.x + b.x, P.y + b.y + 0.04 + h * 0.95, P.z + b.z); b.top = V1.y + h * (0.6 + 1.34 * b.arm); b.wide = w; V2.subVectors(head.pos, V1).setLength(Math.min(0.1 + m.bodyR * 0.6, d * 0.3)); V1.add(V2);      // a touch nearer you than he is, or his ears would cut into it
+    put4(aPos.array, j, V1.x, V1.y, V1.z, b.k * (b.f < 0.999 || (m.armorMax > 0 && b.a < 0.999) ? 1 : lerp(0.95, 0.68, clamp((d - 9) / 14, 0, 1))));      // untouched and a long way off, it's quieter
+    put4(aSize.array, j, w, h, b.arm, 0); put4(aVal.array, j, b.f > 0 ? Math.max(b.f, 0.05) : 0, b.was, b.a > 0 ? Math.max(b.a, 0.05) : 0, b.awas);
+    put4(aFx.array, j, b.hit * 0.75, b.ahit * 0.75, m.haintU ? 1 - m.haintU.uSolid.value : 0, m.open || m.inAir ? 0.45 : 1);
+  }
+  for (const k in bars.at) bars.at[k].needsUpdate = n > 0; bars.g.instanceCount = n; bars.mesh.visible = n > 0;
+}
+function overHead(m, up) {            // where a word goes over a foe's head: clear of its bars, if it has any
+  const b = m.bar; PV.copy(m.headPos); PV.y += up; if (!opts.bars || !b || b.k < 0.1 || !b.top) return PV;
+  PV.y = Math.max(PV.y, b.top + 0.055 * clamp(b.d / 2.2, 0.8, 2.2) + Math.max(0, up - 0.25)); return PV;
 }
 function updateUI(dt, t) {
   if (hud.mesh.visible) { follow(hud.mesh, 1.2, -0.5, 4, dt, hudSnap); hudSnap = false; drawHUD(t); }
@@ -2986,7 +3059,7 @@ function updateUI(dt, t) {
   if (coach.mesh.visible) { follow(coach.mesh, 1.7, 0.42, 2.5, dt, coachSnap); coachSnap = false; drawCoach(); }
   for (const p of dmgPops) {                      // damage numbers: pop, rise, fade
     if (!p.mesh.visible) continue;
-    p.t += dt; p.mesh.position.y += 0.9 * dt; p.mesh.quaternion.copy(head.quat);
+    p.t += dt; p.mesh.position.copy(p.o).addScaledVector(p.out, easeOutCubic(Math.min(1, p.t / 0.16))); p.mesh.position.y += 0.9 * p.t; p.mesh.quaternion.copy(head.quat);
     const dist = p.mesh.position.distanceTo(head.pos);
     p.mesh.scale.setScalar(p.big * (p.t < 0.08 ? 0.5 + 6 * p.t : 1) * clamp(dist / 2.2, 0.8, 3.4));
     p.mat.opacity = 1 - Math.max(0, (p.t - 0.4) / 0.35);
@@ -5031,7 +5104,7 @@ function damageMonster(m, dmg, point, dir, o) {
     if (o.shot && o.shot.live && m.firstHitT == null) { m.firstHitT = now(); m.firstQuick = !!o.shot.quick; }
     if (m.armorHP > 0) {             // it soaked it all: a silver number
       rewardHit(o, a); queueDmg(m, a, point, o, true); if (o.shot && te('rust')) rustMonster(m, a);
-      if (o.thrown) { sfx.bonk(point); popup(m.door ? 'CRACK!' : 'CLANG!', PV.copy(m.headPos).setY(m.headPos.y + 0.3), PAL.whiskey, 0.9); tossLands(m); } return;
+      if (o.thrown) { sfx.bonk(point); popup(m.door ? 'CRACK!' : 'CLANG!', overHead(m, 0.3), PAL.whiskey, 0.9); tossLands(m); } return;
     }
     if (!o.thrown) dmg = -m.armorHP; breakArmor(m);                       // what's left over goes through
   }
@@ -5065,7 +5138,7 @@ function damageMonster(m, dmg, point, dir, o) {
   const ec = EYE_COL[m.def.eye];
   if (!icy) for (let i = 0; i < (o.head ? 10 : 4); i++) sparkFx.emit(DP.x, DP.y, DP.z, rand(-2, 2), rand(-0.5, 2.5), rand(-2, 2), ec[0], ec[1], ec[2], rand(0.015, 0.03), rand(0.15, 0.35), 4, 2);
   if (m.hp <= 0) { killMonster(m, DD, o, DP); return; }
-  if (o.thrown) { sfx.bonk(DP); popup('BONK!', PV.copy(m.headPos).setY(m.headPos.y + 0.25), PAL.ember, 0.9); say('bonk'); tossLands(m); }
+  if (o.thrown) { sfx.bonk(DP); popup('BONK!', overHead(m, 0.25), PAL.ember, 0.9); say('bonk'); tossLands(m); }
   else sfx.hit(DP, o.head);
   if (m.frozen <= 0 && !def.boss && def.ai !== 'note') {
     const charger = def.ai === 'charger';                            // a charge only breaks on the snout (or a thrown gun)
@@ -5086,8 +5159,8 @@ function breakArmor(m) {           // the gold goes out: a door falls off, plate
   if (m.door) { if (m.doorU) m.doorU.uGold.value = 0; dropShield(m); return; }
   m.updateAnchors(); const p = m.capB;
   for (let i = 0; i < 26; i++) sparkFx.emit(p.x, p.y, p.z, rand(-2.5, 2.5), rand(0.2, 3), rand(-2.5, 2.5), 1, 0.78, 0.3, rand(0.02, 0.04), rand(0.3, 0.6), 6, 2);
-  if (m.def.ai === 'gamecock') { wingHit(p, 26); popup("WING'S BROKE!", PV.copy(m.headPos).setY(m.headPos.y + 0.3), PAL.whiskey, 1.0); return; }
-  popup("ARMOUR'S OFF!", PV.copy(m.headPos).setY(m.headPos.y + 0.3), PAL.whiskey, 1.0); sfx.clang(p);
+  if (m.def.ai === 'gamecock') { wingHit(p, 26); popup("WING'S BROKE!", overHead(m, 0.3), PAL.whiskey, 1.0); return; }
+  popup("ARMOUR'S OFF!", overHead(m, 0.3), PAL.whiskey, 1.0); sfx.clang(p);
 }
 function blocked(point) {          // a bullet off armour (a barn door, iron plates) or a weevil shell
   for (let i = 0; i < 8; i++) sparkFx.emit(point.x, point.y, point.z, rand(-2, 2), rand(0, 2.5), rand(-2, 2), 1, 0.85, 0.5, rand(0.015, 0.03), rand(0.15, 0.3), 6, 2);
@@ -5107,7 +5180,7 @@ function dropShield(m) {
     spin: new THREE.Vector3(V2.x * sd, 0, V2.z * sd).multiplyScalar(rand(0.9, 1.5)).add(V3.set(-sx * sd, 0, -sz * sd).multiplyScalar(rand(0.5, 0.9))).setY(rand(-1.4, 1.4)) });     // its top leans the way it's flying, and back away from you
   for (let i = 0; i < 5; i++) splinters(V3.set(rand(-1, 1) * d.userData.half.x, rand(-1, 1) * d.userData.half.y, 0).applyMatrix4(d.matrixWorld), 6, 2.8);
   for (let i = 0; i < 26; i++) sparkFx.emit(V1.x + rand(-0.3, 0.3), V1.y + rand(-0.4, 0.4), V1.z + rand(-0.3, 0.3), rand(-2.2, 2.2), rand(0.2, 3), rand(-2.2, 2.2), 1, 0.78, 0.3, rand(0.02, 0.04), rand(0.3, 0.6), 6, 2);   // the last of its gold
-  popup("DOOR'S DOWN!", PV.copy(m.headPos).setY(m.headPos.y + 0.3), PAL.whiskey, 1.0);
+  popup("DOOR'S DOWN!", overHead(m, 0.3), PAL.whiskey, 1.0);
   sfx.propBreak('crate', V1);
   if (!m.dead && m.rig.actions && m.rig.actions.doorLost) { m.rig.face.material = m.eyeMat; m.setState('reel'); m.roared = false; m.stagger = 0; playClip(m, 'doorLost'); }   // it staggers him, mid-swing or not
 }
@@ -5160,7 +5233,7 @@ function freezeMonster(m) {
   m.frozen = Math.max(m.frozen, TK.iceT);
   m.mat.color.setHex(0xa8dcd2); m.knock.set(0, 0, 0); m.stagger = 0;   // painted haint blue
   if (m.state === 'windup') { m.state = 'run'; m.rig.face.material = m.eyeMat; }
-  if (first) { sfx.freeze(m.headPos); popup('FROZEN', PV.copy(m.headPos).setY(m.headPos.y + 0.56), PAL.haint, 0.72); }
+  if (first) { sfx.freeze(m.headPos); popup('FROZEN', overHead(m, 0.56), PAL.haint, 0.72); }
 }
 function killMonster(m, dirFlat, o, at) {
   if (m.loot) z2GunBack(m); if (m.aloft && m.root.position.y > 1) m.tumble = rand(3, 7) * (Math.random() < 0.5 ? -1 : 1);
@@ -5174,7 +5247,7 @@ function killMonster(m, dirFlat, o, at) {
   if (!m.def.ghost) game.nickels += (o.head ? 1 : 0) + (o.thrown ? 2 : 0) + (m.def.boss ? 25 : 0);   // nickels pay for style: headshots, thrown guns, bosses
   if (m.def.burst) coalBurst(m);
   if (m.def.ai === 'shadow') {      // shot the wrong one: it bursts into notes
-    popup('WRONG ONE!', PV.copy(m.headPos).setY(m.headPos.y + 0.3), PAL.oxLight, 1.0); if (!HELL.m || !devilSay('wrong', { force: true })) say('wrong-one');
+    popup('WRONG ONE!', overHead(m, 0.3), PAL.oxLight, 1.0); if (!HELL.m || !devilSay('wrong', { force: true })) say('wrong-one');
     for (let i = 0; i < 2; i++) { const nt = spawnAt('note', m.headPos, true); nt.vel.set(rand(-1.5, 1.5), rand(0.5, 1.5), rand(-1.5, 1.5)); }
   }
   if (m.dv) { if (m.rig.meta && m.rig.meta.fall && (m.rig.cur === m.rig.actions.fall && m.rig.cur.time > 0.6 || m.rig.cur === m.rig.actions.dazed)) { m.downKill = 1.16; m.dieT = -0.95; m.fell = true; } hellFinale(m); }
@@ -6099,7 +6172,7 @@ function isSkillShot(m, o) {        // sights on it -> hit it within 0.3 s -> no
 }
 function skillShot(m, shot) {
   game.skills = (game.skills || 0) + 1; game.score += 150; if (!shot.rapid) rapidBuild(CFG.rapidSkill);
-  popup('SKILL SHOT', PV.copy(m.headPos).setY(m.headPos.y + 0.5), '#4fb6ff', 1.875); sfx.skillShot(m.headPos);   // big and blue
+  popup('SKILL SHOT', overHead(m, 0.5), '#4fb6ff', 1.875); sfx.skillShot(m.headPos);   // big and blue
   say('skill-shot', { delay: 0.2 });
 }
 
@@ -6108,7 +6181,7 @@ function stunMonster(m, s, quiet) {
   if (m.dead || m.def.boss || m.def.ghost || m.def.ai === 'note' || m.def.ai === 'shadow') return;
   const first = !(m.stun > 0); m.stun = Math.max(m.stun || 0, s); m.knock.set(0, 0, 0);
   if (m.state === 'windup') { m.state = 'run'; m.rig.face.material = m.eyeMat; }
-  if (first && !quiet) popup('STUNNED', PV.copy(m.headPos).setY(m.headPos.y + 0.56), PAL.cream, 0.62);      // over the BONK!
+  if (first && !quiet) popup('STUNNED', overHead(m, 0.56), PAL.cream, 0.62);      // over the BONK!
 }
 function tossLands(m) {              // what a thrown gun does to whoever it hits, armour or no armour
   if (m.dead) return; const ice = te('ice') && Math.random() < TK.iceP;
@@ -6222,7 +6295,7 @@ function hitSpot(ws, b, p) {
 function breakCharge(m, p) {          // caught in time: he stumbles to a stop and has to work himself up again
   hideSpots(m);
   m.vel.multiplyScalar(0.35); m.setState('skid'); m.stagger = 1.2; m.backOff = true;     // then he backs off to start again
-  popup('CHARGE BROKEN!', PV.copy(m.headPos).setY(m.headPos.y + 0.5), PAL.sage, 1.05);
+  popup('CHARGE BROKEN!', overHead(m, 0.5), PAL.sage, 1.05);
   sfx.bones(p); sfx.clang(p); for (const h of handList) haptic(h, 0.55, 70);
 }
 
@@ -8528,8 +8601,8 @@ Object.assign(AI, {
       case 'leap': {               // down, up, and at your face with both feet. Off the ground he's nothing to hide behind
         playClip(m, 'attack'); if (m.rig.cur) m.rig.cur.timeScale = 0.80; m.aimAt.x = damp(m.aimAt.x, hx, 0.7, dt); m.aimAt.z = damp(m.aimAt.z, hz, 0.7, dt); const k = clamp((m.st - 0.24) / 0.72, 0, 1); V2.set(m.aimAt.x - m.from.x, 0, m.aimAt.z - m.from.z); const D = V2.length() || 1; V2.divideScalar(D); m.face(dt, V2.x, V2.z, 16);
         const u = k < 0.5 ? (D - 0.72) * (k / 0.5) : (D - 0.72) - 1.05 * (k - 0.5) / 0.5; p.set(m.from.x + V2.x * u, 4 * 0.82 * k * (1 - k), m.from.z + V2.z * u);
-        if (!m.hitDone && m.airHurt >= Z2T.airStop) { m.hitDone = true; m.vel.set(-V2.x * 0.9, 1.1, -V2.z * 0.9); m.setState('drop'); m.rig.face.material = m.eyeMat; popup('KNOCKED DOWN!', PV.copy(m.headPos).setY(m.headPos.y + 0.35), PAL.sage, 1.15); sfx.wing(m.headPos); sfx.cockCluck(m.headPos, 1.6); wingHit(m.capB, 14); break; }
-        if (!m.hitDone && k >= 0.46) { m.hitDone = true; m.rig.face.material = m.eyeMat; if (c.dist < 1.0) { sfx.gaff(m.headPos); hurtPlayer(m); if (m.state === 'dying') return; } else if (z2Hint('dodge')) popup('MISSED YOU', PV.copy(m.headPos).setY(m.headPos.y + 0.3), PAL.sage, 0.8); }
+        if (!m.hitDone && m.airHurt >= Z2T.airStop) { m.hitDone = true; m.vel.set(-V2.x * 0.9, 1.1, -V2.z * 0.9); m.setState('drop'); m.rig.face.material = m.eyeMat; popup('KNOCKED DOWN!', overHead(m, 0.35), PAL.sage, 1.15); sfx.wing(m.headPos); sfx.cockCluck(m.headPos, 1.6); wingHit(m.capB, 14); break; }
+        if (!m.hitDone && k >= 0.46) { m.hitDone = true; m.rig.face.material = m.eyeMat; if (c.dist < 1.0) { sfx.gaff(m.headPos); hurtPlayer(m); if (m.state === 'dying') return; } else if (z2Hint('dodge')) popup('MISSED YOU', overHead(m, 0.3), PAL.sage, 0.8); }
         if (k >= 1) { p.y = 0; dirtPuff(p, 6, 0.7, 0.1, 0.4); m.setState('back'); }
         break;
       }
@@ -8554,7 +8627,7 @@ const ZS = { s: 0 };
 function z2Through(a, b) {            // a shot goes through one that isn't all there: it puffs, and that's all
   for (const m of monsters) {
     if (!m.thin || m.dead || m.state === 'wall' || m.passT > m.t) continue; const r2 = segSegDist2(a, b, m.capA, m.headPos, ZS); if (r2 > 0.045) continue; m.passT = m.t + 0.12; V3.copy(a).lerp(b, ZS.s);
-    for (let i = 0; i < 12; i++) sparkFx.emit(V3.x + rand(-0.05, 0.05), V3.y + rand(-0.05, 0.05), V3.z + rand(-0.05, 0.05), rand(-0.9, 0.9), rand(-0.4, 0.8), rand(-0.9, 0.9), 0.5, 0.78, 0.92, rand(0.02, 0.045), rand(0.25, 0.55), -0.1, 3); sfx.haintThrough(V3); if (z2Hint('thin', 4)) popup('WAIT FOR THE MOON', PV.copy(m.headPos).setY(m.headPos.y + 0.28), PAL.haint, 0.95);
+    for (let i = 0; i < 12; i++) sparkFx.emit(V3.x + rand(-0.05, 0.05), V3.y + rand(-0.05, 0.05), V3.z + rand(-0.05, 0.05), rand(-0.9, 0.9), rand(-0.4, 0.8), rand(-0.9, 0.9), 0.5, 0.78, 0.92, rand(0.02, 0.045), rand(0.25, 0.55), -0.1, 3); sfx.haintThrough(V3); if (z2Hint('thin', 4)) popup('WAIT FOR THE MOON', overHead(m, 0.28), PAL.haint, 0.95);
   }
 }
 function z2Drain() {
@@ -8572,7 +8645,7 @@ function cobMesh() {
 }
 function z2Steal(m) {
   const h = gunsLocked() ? null : handList.filter(x => x.obj && x.gun && x.phase === 'held').sort((a, b) => a.pos.distanceToSquared(m.headPos) - b.pos.distanceToSquared(m.headPos))[0]; Z2.stole++;
-  if (!h) { const n = Math.min(game.nickels, 4 + ((Math.random() * 5) | 0)); if (n > 0) { game.nickels -= n; m.loot = { coins: n }; popup(`-${n}¢`, PV.copy(m.headPos).setY(m.headPos.y + 0.35), PAL.oxLight, 1.1); sfx.packSteal(m.headPos); } return; }
+  if (!h) { const n = Math.min(game.nickels, 4 + ((Math.random() * 5) | 0)); if (n > 0) { game.nickels -= n; m.loot = { coins: n }; popup(`-${n}¢`, overHead(m, 0.35), PAL.oxLight, 1.1); sfx.packSteal(m.headPos); } return; }
   const g = h.gun, b = m.rig.head.parent; h.gun = null; g.laser.visible = g.flash.visible = false; h.dot.visible = false; b.attach(g.mesh); g.mesh.getWorldScale(S3); g.mesh.scale.multiplyScalar(1 / (S3.x || 1)); g.mesh.position.set(0.03, -0.055, 0.215); g.mesh.rotation.set(0, Math.PI / 2, 0); m.loot = { g, h };
   const cob = cobMesh(); cob.position.set(0, -0.012, -0.012); cob.rotation.set(-1.15, 0, 0); h.holder.add(cob); h.cob = cob; h.item = 'cob'; h.phase = 'wait'; h.nextType = g.type; h.timer = Z2T.cobHold; h.cdStart = now(); h.cdEnd = h.cdStart + h.timer + tossTime(); h.cdLen = h.cdEnd - h.cdStart; z2GunGone();
   popup('A CORNCOB?!', PV.copy(h.pos).setY(h.pos.y + 0.18), PAL.whiskey, 0.45); announce("PACK RAT'S GOT YOUR GUN", 'SHOOT HIM AND IT COMES BACK', PAL.oxLight, 1.9); sfx.packSteal(m.headPos); haptic(h, 1, 140);
@@ -8590,7 +8663,7 @@ function updateCobs(dt) { for (let i = Z2COBS.length - 1; i >= 0; i--) { const c
 function z2Lose(m) { const L = m.loot; m.loot = null; if (L && L.g) L.g.dispose(); }
 function z2GunBack(m) {               // you got him: it comes back loaded. Be ready for it
   const L = m.loot; m.loot = null; if (!L) return; if (L.coins) { spillCoins(m.capB.clone(), L.coins + 2); return; }
-  const g = L.g, ok = x => x.obj && !x.gun && !x.incoming && x.phase !== 'hover' && (!x.item || x.item === 'cob'), to = ok(L.h) ? L.h : ok(otherHand(L.h)) ? otherHand(L.h) : null; scene.attach(g.mesh); g.mesh.scale.setScalar(1); PV.copy(m.headPos).setY(m.headPos.y + 0.45);
+  const g = L.g, ok = x => x.obj && !x.gun && !x.incoming && x.phase !== 'hover' && (!x.item || x.item === 'cob'), to = ok(L.h) ? L.h : ok(otherHand(L.h)) ? otherHand(L.h) : null; scene.attach(g.mesh); g.mesh.scale.setScalar(1); overHead(m, 0.45);
   if (!to || game.state !== 'wave') { g.dispose(); rapidBuild(0.25); popup('GOT IT BACK', PV, PAL.sage, 1.0); return; }
   if (to.item === 'cob') cobDrop(to); g.ammo = g.maxAmmo; g.emp = te('emp'); g.setLaser(); g.dispKey = ''; g.state = 'incoming'; g.spinAxis.set(1, 0, 0); g.back = true; to.incoming = g; to.phase = 'incoming'; to.nextType = null; to.inStart.copy(g.mesh.position); to.inStart.y = Math.max(to.inStart.y, 0.5); to.inT = 0; to.inDur = clamp(to.inStart.distanceTo(to.pos) / 7.5, 0.75, 1.35); to.cued = false; to.tickIdx = 0;
   popup('HERE IT COMES!', PV, PAL.sage, 1.15); sfx.gunBack(to.inStart); sfx.toss(V2.copy(to.inStart).lerp(to.pos, 0.5), to.inDur);
@@ -8931,7 +9004,7 @@ function devilGuard(m, dmg, point, dir, o) {      // his armour takes it. Return
   if (!D.armor) { let d = (o.gold ? 20 : dmg) * (D.last || o.rust ? 1 : FIGHT.open); d = Math.min(d, m.hp - D.floor); if (m.hp - d <= D.floor + 1e-6 && D.floor > 0) D.full = true; if (d > 0 && m.t > D.hurtT) { D.hurtT = m.t + 0.75; devilSay('hurt', { chance: 0.6, soft: true }); } return Math.max(0, d); }
   const thrown = o.thrown, a = (o.gold ? 20 : thrown ? stat.tossArmor() * FIGHT.tossK : dmg) * (D.building ? 0.35 : 1) * (m.def.wear && m.t > m.def.wear ? 1 + (m.t - m.def.wear) / 60 : 1);
   m.armorHP -= a; if (D.H && !o.rust) { D.H.hit = 1; D.H.U.uFP.value.copy(point); } if (o.shot && o.shot.live && m.firstHitT == null) { m.firstHitT = now(); m.firstQuick = !!o.shot.quick; } rewardHit(o, a); if (o.shot && te('rust')) rustMonster(m, a); if (o.shot || thrown || o.rust) queueDmg(m, a, point, o, true);
-  if (!o.rust) { sfx.armorHit(point, 1); const n = o.head || o.emp ? 14 : 8; for (let i = 0; i < n; i++) sparkFx.emit(point.x, point.y, point.z, rand(-2.4, 2.4), rand(0, 2.8), rand(-2.4, 2.4), 1, 0.85, 0.5, rand(0.014, 0.032), rand(0.15, 0.35), 6, 2); if (thrown) popup('CLANG!', PV.copy(m.headPos).setY(m.headPos.y + 0.3), PAL.whiskey, 1.1); if (m.rig.hitAct) hitFlinch(m, 0.16); }
+  if (!o.rust) { sfx.armorHit(point, 1); const n = o.head || o.emp ? 14 : 8; for (let i = 0; i < n; i++) sparkFx.emit(point.x, point.y, point.z, rand(-2.4, 2.4), rand(0, 2.8), rand(-2.4, 2.4), 1, 0.85, 0.5, rand(0.014, 0.032), rand(0.15, 0.35), 6, 2); if (thrown) popup('CLANG!', overHead(m, 0.3), PAL.whiskey, 1.1); if (m.rig.hitAct) hitFlinch(m, 0.16); }
   if (D.building) { m.armorHP = Math.max(m.armorHP, 1); return 0; }
   if (m.armorHP <= 0) { stripArmor(m, point, dir); return 0; }
   if (D.H) {                         // the more of it's gone, the more plates have come off
@@ -8945,7 +9018,7 @@ function stripArmor(m, point, dir) { // the last of it goes, all at once, and hi
   if (D.H) { HD.copy(dir || HD.set(0, 0, 0)).setY(0); for (const p of D.H.p) if (p.st !== 'off' && p.st !== 'lying' && p.st !== 'loose') D.H.shed(p, HD, 1.7); if (i === 2) D.gone = true; }
   shockwave(P, 9, 1.0); shockwave(P, 5, 0.7, WHITE); strike(P.x + rand(-0.6, 0.6), P.z + rand(-0.6, 0.6), { flash: 1, sound: false }); empRing(C, null, 0.1, 2.6, 0.45); sfx.armorBreak(C);
   for (let k = 0; k < 70; k++) sparkFx.emit(C.x + rand(-0.3, 0.3), C.y + rand(-0.7, 0.5), C.z + rand(-0.3, 0.3), rand(-5, 5), rand(-0.5, 5.5), rand(-5, 5), 1, rand(0.55, 0.9), rand(0.15, 0.45), rand(0.02, 0.05), rand(0.4, 1.0), 5, 1.7); for (let k = 0; k < 12; k++) smokeFx.emit(C.x + rand(-0.5, 0.5), C.y + rand(-0.8, 0.4), C.z + rand(-0.5, 0.5), rand(-1.6, 1.6), rand(0.1, 1.2), rand(-1.6, 1.6), 0.22, 0.19, 0.18, rand(0.25, 0.5), rand(0.7, 1.4), -0.2, 1.8); dirtPuff(P, 26, 2.2, 0.3, 1.3);
-  for (const h of handList) haptic(h, 1, 260); popup("ARMOUR'S OFF!", PV.copy(m.headPos).setY(m.headPos.y + 0.35), PAL.whiskey, 1.6); devilSay('break' + i, { force: true, now: true });
+  for (const h of handList) haptic(h, 1, 260); popup("ARMOUR'S OFF!", overHead(m, 0.35), PAL.whiskey, 1.6); devilSay('break' + i, { force: true, now: true });
   announce(D.seen++ ? "HE'S DOWN!" : 'HE\'S DOWN: POUR IT ON', i < 2 ? 'BEFORE HIS ARMOUR GETS UP' : 'HE HAS NO MORE SUITS', PAL.oxLight, 1.8, 0.42); m.setState('down'); if (!devilClip(m, 'fall') && m.rig.lay) startLayers(m); bossKey = '';
 }
 const WHITE = new THREE.Color(1, 0.96, 0.86);
@@ -9537,7 +9610,7 @@ function loop() {
     updateMonsters(gdt); updateInk(); updateHeaps(gdt); updateHell(gdt, dt); devilTalk(dt);
     updateWorld(gdt, dt, t);           // props, scenery fire, coins, debris, haints, the night's sounds
     updateBullets(gdt); updateEmpFx(gdt); flushDmg();
-    updateThrown(gdt); updateFoeStatus(gdt); updateDials();
+    updateThrown(gdt); updateFoeStatus(gdt); updateDials(); updateBars(dt);
     if (game.mode === 'relax') updateTargets(dt, t);
     updateBeams(dt);
     updateCasings(gdt);
@@ -9571,6 +9644,7 @@ window.GUNFU = { zone2: { ZONE2, HALL, HALL_L, Z2T, Z2FOES, Z2WAVES, Z2CAP, Z2, 
   audio: () => ({ actx, master, sfx, SYN, music, sound, gtr: GTR.length, crackle: !!crackleBuf, duckBus, voiceBus }), cage, CAGE, cageLight,
   goZone, z2Config, Z2LATE, Z2FRESH, Z2_MAKE, Z2_WARM, devilBeat, dealAhead, START, LAST_WAVE, say, VO, VLINES, pickTake, dryNag, SFXF, SFX_DEFS, MTYPES, AREA1, waveConfig, startRun, startBoss, enterJuke, jukePick, juke, FOE_MODELS, spawnAt, killMonster, bossDown, igniteMonster, hitFlinch, playClip, attackPace, breakCharge, collapseRawHead, HELL, FIGHT, SUITS, MOODS, lanes, train, wagon, paintCoach, dome, RenderTarget: THREE.WebGLRenderTarget, trainOff, callTrain, openLane, strike, shockwave, flames, DV, DWORDS, DSETS, devilSay, devilTrick, setMood, stripArmor, sigil,
   endRun, clockText, SONGS, SPECIAL, jukeInfo: jukeCardInfo,
+  bars, opts, updateBars,
   kit: { KIT, tea, lighter, cigar, body, pourTea, takeTea, teaBack, pullSmoke, callGuns, gunsLocked, loadGun, hangGun, swingOf, lightCigar, deskKit, freeHand, smokeFx, cigarReady, startSmokeTime, endBulletTime },
   deck: { DECK, LINES, TECH, TK, GATE_CATS, CATS, lvl, te, gain, raiseLine, dealPacks, holdPack, showPacks, packWorth, techsLeft, boonsLeft, techActive, dmgMult, RAPID, rapidBuild, stunMonster, repelFoe, isSkillShot, hudTags, drawHUD, bullets, packPlane, drawPackCard, drawPackHead, PACK }, INK, setInk, updateInk, inkGeo,
   world: { brk, scn, haints, coins, debris, amb, PROP_DEFS, SCENE_DEFS, TPL, WMODELS, WLOADED, tplFor, refreshProps, addProp, breakProp, hitProp, spillCoins, spawnHaint, buildScenery, segHitWorld, fireLight } };
