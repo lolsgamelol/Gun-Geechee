@@ -78,13 +78,13 @@
     <li><b>Let go to reload.</b> Relax your grip and the gun drops, and a full one is on its way to that hand straight off. There's no waiting.</li>
     <li><b>Catch your reload.</b> A fresh gun is tossed at your hand. Squeeze the grip as the ring closes around your hand. Miss it and it turns up in your hand a second later.</li>
     <li><b>Five hearts.</b> The little ones take a quarter of a heart, the quick ones a half, most take one, and what hits hard takes <b>two</b>.</li>
-    <li><b>Rapid fire.</b> Keep the trigger held and the gun empties itself, fast, with an aim two and a half times as wide. It runs off a bar, on the side of your gun and on your card. The bar fills by itself, and headshots and <b>skill shots</b> put some back. (A skill shot: hit a foe within 0.3 s of your sights landing on it, don't miss after that, and kill it within 0.7 s.)</li>
+    <li><b>Rapid fire.</b> Keep the trigger held and the gun empties itself, fast, with an aim two and a half times as wide. The rounds in the gun are all it costs you: when it's dry, let go and catch the next one.</li>
     <li><b>Gun toss.</b> Swing your arm forward, fast, and lift your finger off the grip (keep hold of the controller). Too gentle and the gun only drops. Thrown, it flies half way down the road, and stuns whoever it hits for a second.</li>
     <li><b>Gold means armour.</b> The red bar over a foe's head is its health, and a gold bar on top of that is its armour. Buh Bear's barn door and the iron hog's plates soak up body shots until they break. Headshots get past those, but not past the horned ones' iron.</li>
-    <li><b>Smoke time.</b> Good shooting <b>fills your cigar</b>: fifteen headshots will do it, a double (two foes down inside 0.7 s) counts as two, and a skill shot as three. Shots that ring off an armoured foe's iron don't count. When it's full, let go of both guns and <b>pull both triggers</b>. The world slows down for three seconds and your guns jump back into your hands. You can't drop them while it lasts, unless you're hurt and let go of one up by your headset for a drink. One that runs dry spins round and fills itself.</li>
+    <li><b>Smoke time.</b> Good shooting <b>fills your cigar</b>: fifteen headshots will do it, a double (two foes down inside 0.7 s) counts as two, and a <b>skill shot</b> as three. (That's a foe you hit within 0.3 s of your sights landing on it, don't miss after that, and kill within 0.7 s.) Shots that ring off an armoured foe's iron don't count. When it's full, let go of both guns and <b>pull both triggers</b>. The world slows down for three seconds and your guns jump back into your hands. You can't drop them while it lasts, unless you're hurt and let go of one up by your headset for a drink. One that runs dry spins round and fills itself.</li>
     <li><b>Sweet tea.</b> Hearts only come back if you drink. Let go of a gun, then <b>pull that hand's trigger once near your headset</b>. The jug does the rest: it pours a heart a second until you're full or it's empty, and your hand can go where it likes. There's one big jug. It holds three hearts and pours itself another every 20 seconds of a fight. Your next gun turns up in that hand when the drink's done.</li>
     <li><b>Tea and smoke.</b> Half the time one of the three cards is a black and gold one, and does something for your <b>sweet tea</b> or your <b>smoke time</b> instead. There are sixteen of those.</li>
-    <li><b>Who else is out tonight.</b> At ten o'clock you can fight Raw Head for a relic, or let him pass. Shoot the leg that lights up and he can't charge; each time he's pulled himself back together, it takes one leg more. Let him pass and there's no dodging the Boll Weevil Queen at eleven; fight him and she's up to you. Half way through the night there's the juke joint, if you want it, where headshots, thrown guns and perfect catches buy a hot plate, a song or a deal. And with any luck you'll meet a merchant.</li>
+    <li><b>Who else is out tonight.</b> At ten o'clock you can fight Raw Head for a relic, or let him pass. Shoot the leg that lights up and down he comes, even when he's in the middle of charging at you; each time he's pulled himself back together, it takes one leg more. Let him pass and there's no dodging the Boll Weevil Queen at eleven; fight him and she's up to you. Half way through the night there's the juke joint, if you want it, where headshots, thrown guns and perfect catches buy a hot plate, a song or a deal. And with any luck you'll meet a merchant.</li>
   </ul>
   <div class="opts">
     <label><input type="checkbox" id="optLaser" checked> Lantern sights</label>
@@ -140,13 +140,10 @@ const CFG = {
   maxTravel: 50,      // metres a bullet carries (full damage all the way)
   quickScope: 0.3,    // a SKILL SHOT: your first hit lands within this long of your sights first landing on the foe...
   skillKill: 0.7,     // ...no misses after that hit, and it's dead within this long of your sights landing on it
-  // RAPID FIRE: keep the trigger held and the gun empties itself
+  // RAPID FIRE: keep the trigger held and the gun empties itself. The rounds in the gun are all it costs
   rapidHold: 0.25,    // ...once it's been held this long after the first round (any less and an ordinary slow pull sets it off)
   rapidRate: 10,      // rounds a second (one gun)
   rapidCone: 2.5,     // the aim cone's this much bigger while it does it
-  rapidBar: 1.6,      // seconds of it in a full bar: both guns emptied once
-  rapidFill: 20,      // seconds for an empty bar to fill by itself
-  rapidHead: 0.05, rapidSkill: 0.2,   // how much of the bar a headshot and a skill shot put back (ordinary rounds only)
   // GUN TOSS: swing and let go
   tossRange: 13.65,   // half way down the road
   tossDmg: 0.5,       // it hardly hurts them...
@@ -155,6 +152,7 @@ const CFG = {
   // SMOKE TIME: one cigar. Good shooting fills it, and then it's yours to light when you like
   slowDuration: 3.0,  // seconds it burns
   smokeHead: 0.07, smokeDouble: 0.14, smokeSkill: 0.20,   // how much of a cigar you get for a headshot, for a DOUBLE! (two foes down inside 0.7 s, and again for a third or a fourth) and for a skill shot
+  smokeHaint: 0.14,   // what a haint takes out of it when it gets to you
   smokeRapid: 1 / 3,  // a headshot out of rapid fire's worth this much of an ordinary one
   // SWEET TEA: one big jug. Measured in the hearts it mends
   teaPour: 20,        // seconds it takes to pour itself a heart's worth, while you're fighting
@@ -325,7 +323,7 @@ const game = {
   mode: 'fight', state: 'menu', stateT: 0, time: 0, introStep: 0, zone: ZONE2 ? 2 : 1,
   wave: 0, waveCfg: null, hp: CFG.baseHP, score: 0, kills: 0, headshots: 0, throwKills: 0, goldKills: 0, perfects: 0,
   combo: 0, bestCombo: 0, lastKillT: -99, recentKills: [],
-  rapid: 1, slow: 0, slowTotal: 0, timeScale: 1, invuln: 0, hurtFx: 0, nextBeat: 0, healT: 0, lost: 0, lostT: 0, hintEmpty: false, smoke: 0, smokePing: 0, smokeWas: false, clarT: 0, coneT: 0, quilt: null,      // (smoke: how full your cigar is, 0 to 1)
+  slow: 0, slowTotal: 0, timeScale: 1, invuln: 0, hurtFx: 0, nextBeat: 0, healT: 0, lost: 0, lostT: 0, hintEmpty: false, smoke: 0, smokePing: 0, smokeWas: false, clarT: 0, coneT: 0, quilt: null,      // (smoke: how full your cigar is, 0 to 1)
   tea: 0, line: {}, tech: {}, boonN: { rapid: 0, toss: 0, smoke: 0, tea: 0 }, skills: 0, lastMissT: -99, dealWas: 0,
   spawnQueue: [], spawnTimer: 0, pending: null, choice: null, boons: {},
   center: new THREE.Vector3(), front: new THREE.Vector3(0, 0, -1), right: new THREE.Vector3(1, 0, 0),
@@ -348,7 +346,6 @@ const stat = {                     // everything the cards change, worked out fr
   cone: rapid => CFG.assistCone * (rapid ? CFG.rapidCone : 1) * (game.coneT > 0 ? 1 + TK.cone : 1),      // how close to a foe a bullet has to be to bend onto it
   chamber: n => te('t_full') && jugFull() ? Math.round(n * (1 + TK.topped)) : n,        // rounds to a gun
   rapidRate: () => CFG.rapidRate * stat.rateMult(),
-  rapidBar: () => CFG.rapidBar,
   tossRange: () => CFG.tossRange,
   tossStun: () => CFG.tossStun,
   tossArmor: () => CFG.tossArmor,
@@ -360,7 +357,6 @@ const stat = {                     // everything the cards change, worked out fr
 // what your techniques are doing right now
 const comboOn = () => game.combo > 1 && game.time - game.lastKillT < 2.5;
 const cigarReady = () => game.slow <= 0 && game.smoke > 0.999;
-const smokedOn = () => false;
 const drunkOn = () => te('t_drunk') && tea.drinking;
 const monsters = [];
 const thrownGuns = [];
@@ -370,7 +366,7 @@ let isDesktop = false, paused = false, xrMode = null, z2Silver = false;
 let stepBudget = 2, tinkBudget = 2, lastHealSfx = 0;
 const choosing = () => game.state === 'pick' || game.state === 'boon' || game.state === 'cage' || game.state === 'juke' || game.state === 'haven';
 const feet = new THREE.Vector3(); let feetInit = false;      // your feet on the floor (smoothed): the bullet-time ring sits here
-const reloadsOn = () => game.state === 'intro' || game.state === 'wave' || game.state === 'cleared' || game.state === 'relax' || choosing();
+const reloadsOn = () => game.state === 'intro' || game.state === 'wave' || game.state === 'cleared' || game.state === 'relax' || game.state === 'veil' || game.state === 'toFight' || choosing();      // (the veil too: let go while it's black and you still get another)
 
 // ---------------------------------------------------------------- menu / options
 const $ = id => document.getElementById(id);
@@ -833,7 +829,6 @@ const gunMats = {
   chrome: new THREE.MeshPhongMaterial({ color: 0xc9ced6, shininess: 140, specular: 0xffffff }),
   wood:   new THREE.MeshPhongMaterial({ color: 0x6e3c1d, shininess: 25, specular: 0x222222 }),
 };
-const meterMat = new THREE.MeshBasicMaterial({ color: 0x3a2a08 });
 const flashMat = new THREE.MeshBasicMaterial({ map: makeFlashTexture(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
 function mkLaserMat(hex, alpha) {
   return new THREE.ShaderMaterial({
@@ -960,8 +955,6 @@ const MODEL_MUZZLE = new THREE.Vector3(0, 0.031, -0.208);
 })();
 function buildModelPistol() {
   const g = new THREE.Group(), own = gunModel.clone(), parts = []; g.add(own); own.traverse(o => { if (o.isMesh && inkable(o.material)) parts.push(o); }); for (const o of parts) inkHull(o);
-  const strip = (x) => { const m = new THREE.Mesh(boxG(0.0018, 0.005, 0.12), meterMat); m.position.set(x, 0.026, -0.13); m.name = 'bar'; m.userData = { z: -0.13, l: 0.12 }; g.add(m); };
-  strip(0.0149); strip(-0.0149);                                     // rapid fire's bar, along both sides of the slide
   const mz = new THREE.Object3D(); mz.name = 'muzzle'; mz.position.copy(MODEL_MUZZLE); g.add(mz);
   const ej = new THREE.Object3D(); ej.name = 'eject'; ej.position.set(0.016, 0.04, -0.035); g.add(ej);   // the ejection port, right side of the slide
   const fl = new THREE.Group(); fl.name = 'flash'; fl.position.copy(MODEL_MUZZLE); fl.visible = false;
@@ -981,7 +974,7 @@ function getGunTemplate(type) {
   const accent = new THREE.MeshBasicMaterial({ color: d.color });
   const add = (geo, mat, x, y, z, rx = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.x = rx; g.add(m); return m; };
   const B = 0.06, L = d.len;           // gun extends B behind the aim origin, L in front
-  let axisY = 0.007, topY = 0.024, muzzleZ = B - L, ringR = 0.011, strip = [0.0163, 0.012, 0.04, -0.08];
+  let axisY = 0.007, topY = 0.024, muzzleZ = B - L, ringR = 0.011;
   if (type === 'pistol') {
     add(boxG(0.03, 0.034, L), gunMats.dark, 0, 0.007, B - L / 2);
     add(boxG(0.026, 0.02, L * 0.82), gunMats.darker, 0, -0.018, B - L * 0.47);
@@ -992,26 +985,24 @@ function getGunTemplate(type) {
     add(cylZ(0.009, 0.07), gunMats.dark, 0, 0.004, B - L - 0.035);
     add(boxG(0.024, 0.13, 0.03), gunMats.dark, 0, -0.08, -0.07, 0.12);
     add(boxG(0.028, 0.095, 0.04), gunMats.darker, 0, -0.064, 0.04, -0.3);
-    axisY = 0.004; topY = 0.026; muzzleZ = B - L - 0.07; strip = [0.0183, 0.012, 0.04, -0.1];
+    axisY = 0.004; topY = 0.026; muzzleZ = B - L - 0.07;
   } else if (type === 'shotgun') {
     add(cylZ(0.016, L), gunMats.darker, 0, 0.012, B - L / 2);
     add(cylZ(0.011, L * 0.75), gunMats.darker, 0, -0.016, B - L * 0.42);
     add(boxG(0.036, 0.038, 0.16), gunMats.dark, 0, 0.002, B - 0.075);
     add(boxG(0.036, 0.034, 0.11), gunMats.wood, 0, -0.018, B - L * 0.62);
     add(boxG(0.03, 0.1, 0.045), gunMats.wood, 0, -0.064, 0.042, -0.35);
-    axisY = 0.012; topY = 0.03; ringR = 0.018; strip = [0.0192, 0.006, 0.04, -0.06];
+    axisY = 0.012; topY = 0.03; ringR = 0.018;
   } else {
     add(cylZ(0.014, L), gunMats.chrome, 0, 0.012, B - L / 2 - 0.02);
     add(boxG(0.012, 0.012, L - 0.03), gunMats.chrome, 0, 0.028, B - L / 2 - 0.02);
     add(cylZ(0.03, 0.055, 8), gunMats.chrome, 0, 0.0, B - 0.075);
     add(boxG(0.03, 0.042, 0.075), gunMats.chrome, 0, -0.004, B - 0.02);
     add(boxG(0.03, 0.105, 0.045), gunMats.wood, 0, -0.07, 0.04, -0.35);
-    axisY = 0.012; topY = 0.036; muzzleZ = B - L - 0.02; ringR = 0.016; strip = [0.0153, 0.012, -0.06, -0.2];
+    axisY = 0.012; topY = 0.036; muzzleZ = B - L - 0.02; ringR = 0.016;
   }
   add(boxG(0.006, 0.01, 0.008), accent, 0, topY, muzzleZ + 0.016);                       // front sight
   add(new THREE.TorusGeometry(ringR, 0.0028, 6, 18), accent, 0, axisY, muzzleZ + 0.002);   // muzzle ring
-  const sl = strip[2] - strip[3], sz = (strip[2] + strip[3]) / 2;                            // rapid fire's bar
-  for (const x of [strip[0], -strip[0]]) { const m = add(boxG(0.0025, 0.006, sl), meterMat, x, strip[1], sz); m.name = 'bar'; m.userData = { z: sz, l: sl }; }
   const mz = new THREE.Object3D(); mz.name = 'muzzle'; mz.position.set(0, axisY, muzzleZ - 0.005); g.add(mz);
   const ej = new THREE.Object3D(); ej.name = 'eject'; ej.position.set(0.02, axisY + 0.012, B - 0.05); g.add(ej);
   const fl = new THREE.Group(); fl.name = 'flash'; fl.position.copy(mz.position); fl.visible = false;
@@ -1033,7 +1024,7 @@ class Gun {
     this.muzzle = this.mesh.getObjectByName('muzzle');
     this.ejectPt = this.mesh.getObjectByName('eject');
     this.flash = this.mesh.getObjectByName('flash');
-    this.laser = this.mesh.getObjectByName('laser'); this.bars = this.mesh.children.filter(o => o.name === 'bar');
+    this.laser = this.mesh.getObjectByName('laser');
     const dm = this.mesh.getObjectByName('display');
     const c = document.createElement('canvas'); c.width = 160; c.height = 80;
     this.dctx = c.getContext('2d');
@@ -1048,8 +1039,8 @@ class Gun {
   setLaser() { this.laser.material = this.emp ? laserGold : laserMat; }
   redraw(t) {                      // engraved plate on the barrel: brass, silver (silver round), haint blue (hex round), red (empty)
     const empty = this.ammo <= 0, blink = Math.floor(t * 5) % 2 === 0;
-    const mode = this.hover || this.grab ? 'hover' : empty ? 'empty' : this.emp ? 'gold' : 'n', q = Math.round(game.rapid * 26);
-    const key = mode + '|' + this.ammo + '|' + (mode === 'hover' || mode === 'empty' ? (blink ? 1 : 0) : q);
+    const mode = this.hover || this.grab ? 'hover' : empty ? 'empty' : this.emp ? 'gold' : 'n';
+    const key = mode + '|' + this.ammo + '|' + (mode === 'hover' || mode === 'empty' ? (blink ? 1 : 0) : 0);
     if (key === this.dispKey) return; this.dispKey = key;
     const c = this.dctx; c.clearRect(0, 0, 160, 80);
     const base = mode === 'gold' ? ['#fbe4a0', '#c08a2a'] : mode === 'cryo' ? ['#c6ebe4', '#5c9a90']
@@ -1064,9 +1055,8 @@ class Gun {
     if (mode === 'empty') { c.font = fd(30); c.fillStyle = inkc; c.fillText('EMPTY', 80, 32); fitFont(c, 'LET GO = RELOAD', 700, 17, 140); c.fillText('LET GO = RELOAD', 80, 62); }
     else if (mode === 'hover') { c.font = fd(32); c.fillStyle = inkc; c.fillText('GRIP!', 80, 33); fitFont(c, 'SQUEEZE TO HOLD', 700, 17, 140); c.fillText('SQUEEZE TO HOLD', 80, 62); }
     else {
-      c.font = fd(44); c.fillStyle = 'rgba(255,255,255,0.4)'; c.fillText(String(this.ammo), 81.5, 35.5);
-      c.fillStyle = PAL.ink; c.fillText(String(this.ammo), 80, 34);
-      c.fillStyle = 'rgba(27,20,16,0.28)'; c.fillRect(18, 58, 124, 12); c.fillStyle = q < 4 ? '#8c1f1a' : PAL.ink; c.fillRect(20, 60, 120 * q / 26, 8);      // rapid fire's bar
+      c.font = fd(60); c.fillStyle = 'rgba(255,255,255,0.4)'; c.fillText(String(this.ammo), 81.5, 48.5);
+      c.fillStyle = PAL.ink; c.fillText(String(this.ammo), 80, 47);
     }
     this.dtex.needsUpdate = true;
   }
@@ -2544,13 +2534,14 @@ function spawnBullet(origin, dir, type, shot, o) {
   const d = GUNS[type];
   b.active = true; b.pos.copy(origin); b.vel.copy(dir).multiplyScalar(d.speed);
   b.dmg = d.dmg * ((o && o.mult) || 1); b.pierce = d.pierce || 0; b.rapid = !!(o && o.rapid); b.life = 0; b.travel = 0; b.impulse = d.impulse;
-  b.freeze = false; b.silver = !!(o && o.silver); b.emp = !!(o && o.emp); b.core = (o && o.core) || null; b.maxTravel = CFG.maxTravel; b.shot = shot; b.hitSet.clear();
+  b.freeze = false; b.silver = !!(o && o.silver); b.emp = !!(o && o.emp); b.core = (o && o.core) || null; b.leg = (o && o.leg) || null; b.maxTravel = CFG.maxTravel; b.shot = shot; b.hitSet.clear();
 }
 function updateBullets(dt) {
   let k = 0;
   for (const b of bullets) {
     if (!b.active) continue;
     if (dt > 0) {
+      if (b.leg) { const q = b.leg; if (legRuns(q.m) && q.sp.on && !q.sp.shot) { const v = b.vel.length(); V3.subVectors(q.sp.pos, b.pos); if (V3.lengthSq() > 0.01 && V3.dot(b.vel) > 0) b.vel.copy(V3).setLength(v); } else b.leg = null; }      // the leg's running: stay on it
       V1.copy(b.pos); V2.copy(b.vel).multiplyScalar(dt).add(b.pos);
       if (game.mode === 'relax') {
         const th = segHitTargets(V1, V2, 0);
@@ -2560,8 +2551,9 @@ function updateBullets(dt) {
       if (inHall()) { z2Silver = b.silver; if (!b.silver) z2Through(V1, V2); }
       const hit = segHitMonster(V1, V2, 0, b.hitSet), wh = segHitWorld(V1, V2, b.hitSet);
       const sh = SUP.on ? segHitSupplies(V1, V2) : null; if (sh && (!hit || sh.s < hit.s) && (!wh || sh.s < wh.s)) { V3.copy(V1).lerp(V2, sh.s); if (b.shot) b.shot.landed = true; shotSupplies(V3, V4.copy(b.vel)); b.active = false; continue; }      // that's the supplies
-      const ws = game.state === 'wave' ? segHitSpot(V1, V2) : null;
-      if (ws && (!hit || hit.m === ws.m || ws.s <= hit.s + 0.02) && (!wh || ws.s < wh.s)) { V3.copy(V1).lerp(V2, ws.s); if (b.shot) b.shot.landed = true; hitSpot(ws, b, V3); b.active = false; continue; }   // Raw Head's weak spots
+      let ws = game.state === 'wave' ? segHitSpot(V1, V2) : null;
+      if (!ws && hit && b.leg && hit.m === b.leg.m && legRuns(hit.m) && game.state === 'wave' && (!wh || hit.s < wh.s)) { ws = segHitSpot(V1, V4.copy(b.vel).setLength(LEGS.run.deep + V1.distanceTo(V2)).add(V1), hit.m); if (ws) { V2.copy(ws.sp.pos); ws.s = 1; } }      // head on at a run, his skull's in front of the lot of them: it doesn't count
+      if (ws && (!hit || hit.m === ws.m || ws.s <= hit.s + 0.02) && (!wh || ws.s < wh.s || (hit && hit.m === ws.m && hit.s < wh.s))) { V3.copy(V1).lerp(V2, ws.s); if (b.shot) b.shot.landed = true; hitSpot(ws, b, V3); b.active = false; continue; }   // Raw Head's weak spots
       if (wh && (!hit || wh.s < hit.s)) {             // a prop, a haint or the scenery got in the way first
         V3.copy(V1).lerp(V2, wh.s); const pr = wh.prop; hitWorld(wh, V3, b.vel, 1);
         if (b.pierce > 0 && pr) { b.pierce--; b.hitSet.add(pr); } else { b.active = false; markMiss(b.shot); continue; }
@@ -2914,38 +2906,24 @@ function hudCigar(c, x, y, w, h) {       // smoke time's cigar, as big as it is.
   if (!cd) { c.fillStyle = '#b0302a'; c.fillRect(x + w * 0.13, y, w * 0.08, h); c.fillStyle = '#d8b04a'; c.fillRect(x + w * 0.145, y + h * 0.32, w * 0.05, h * 0.36); } c.restore();
   if (!cd) { roundRect(c, x, y, W, h, r); c.strokeStyle = 'rgba(244,234,210,0.62)'; c.lineWidth = 2; c.stroke(); } if (S) { const g = c.createRadialGradient(x + W, y + h / 2, 1, x + W, y + h / 2, h * 0.9); g.addColorStop(0, 'rgba(255,214,130,1)'); g.addColorStop(0.35, 'rgba(255,120,30,0.95)'); g.addColorStop(1, 'rgba(255,80,10,0)'); c.fillStyle = g; c.fillRect(x + W - h, y - h * 0.5, h * 2, h * 2); }
 }
-// the filling in rapid fire's bar is a strip of its own laid over the card, so it can run down without the whole card being printed again thirty times a second
-const hudBar = (() => {
-  const cv = document.createElement('canvas'); cv.width = 13; cv.height = 8; const c = cv.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, 13, 8); c.fillStyle = '#b4b4b4'; c.fillRect(10, 0, 3, 8);
-  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.wrapS = THREE.RepeatWrapping; tex.generateMipmaps = false; tex.minFilter = THREE.LinearFilter;
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).translate(0.5, 0, 0), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false, fog: false })); m.renderOrder = 1011; m.frustumCulled = false; m.visible = false; hud.mesh.add(m); return m;
-})();
-const HBAR = { x: 648, y: 54, w: 134, h: 30, k: 0.6 / 1024 };       // where it goes on the card, in the card's own pixels
-function setHudBar(t) {
-  const f = game.rapid, w = (HBAR.w * gain(lvl('r_bar')) - 8) * f; hudBar.visible = f > 0.01 && game.mode !== 'relax'; if (!hudBar.visible) return;
-  hudBar.position.set((HBAR.x + 4 - 512) * HBAR.k, (144 - HBAR.y - HBAR.h / 2) * HBAR.k, 0.0004); hudBar.scale.set(w * HBAR.k, (HBAR.h - 8) * HBAR.k, 1); hudBar.material.map.repeat.x = w / 13;
-  hudBar.material.color.set(t - RAPID.last < 0.08 ? '#ffe9b8' : f < 0.12 ? '#a8322c' : smokedOn() ? '#f08a2c' : '#6fa3c4');
-}
 const techActive = id => id === 's_full' ? cigarReady() : id === 't_empty' ? jugEmpty() : id === 't_full' ? jugFull() : id === 't_drunk' ? tea.drinking : id === 't_cone' ? game.coneT > 0 : id === 's_heal' || id === 's_sip' || id === 't_smoke' ? game.slow > 0 : false;
 function drawHUD(t) {
-  setHudBar(t); if (game.mode === 'relax') { drawRelaxHUD(); return; }
+  if (game.mode === 'relax') { drawRelaxHUD(); return; }
   const maxHP = stat.maxHP(), hp = game.hp, low = game.state === 'wave' && hp <= 1 ? (Math.floor(t * 3) % 2) + 1 : 0, lost = game.lostT > 0 && Math.floor(t * 14) % 2 ? game.lost : 0;
   const jug = stat.jug(), T = game.tea, sipping = tea.drinking ? 1 : 0, ping = tea.ping > 0 ? 1 : 0, S = game.slow > 0, pct = S ? 0 : Math.floor(game.smoke * 100 + 0.01), sf = S ? game.slow / (game.slowTotal || 1) : 0, puff = game.smokePing > 0 ? 1 : 0;
-  const due = dropNote(), firing = t - RAPID.last < 0.08, sig = deckSig(), act = TECH.filter(q => te(q.id) && techActive(q.id)).map(q => q.id).join(), combo = comboOn() ? game.combo : 0, glow = CORES.map(C => qn(C.id, 'orange') ? boomReady(C.id) ? 1 : 2 : 0).join('');
-  const key = `${glow}|` + `${Math.round(hp * 4)}|${lost ? 1 : 0}|${low}|${game.healT > 0 ? 1 : 0}|${jug}|${Math.round(T * 14)}|${ping}|${sipping}|${firing ? 1 : 0}|${S ? 1 : 0}|${pct}|${puff}|${Math.round(sf * 26)}|${game.wave}|${game.score}|${combo}|${due ? due.key : ''}|${sig}|${act}|${game.clock}|${game.nickels}|${game.deal}|${game.song}|${hvHere() ? 1 : 0}`;
+  const due = dropNote(), sig = deckSig(), act = TECH.filter(q => te(q.id) && techActive(q.id)).map(q => q.id).join(), combo = comboOn() ? game.combo : 0, glow = CORES.map(C => qn(C.id, 'orange') ? boomReady(C.id) ? 1 : 2 : 0).join('');
+  const key = `${glow}|` + `${Math.round(hp * 4)}|${lost ? 1 : 0}|${low}|${game.healT > 0 ? 1 : 0}|${jug}|${Math.round(T * 14)}|${ping}|${sipping}|${S ? 1 : 0}|${pct}|${puff}|${Math.round(sf * 26)}|${game.wave}|${game.score}|${combo}|${due ? due.key : ''}|${sig}|${act}|${game.clock}|${game.nickels}|${game.deal}|${game.song}|${hvHere() ? 1 : 0}`;
   if (key === hudKey) return; hudKey = key;
   const c = hud.ctx, W = 1024, H = 288; c.clearRect(0, 0, W, H); intertitle(c, 4, 4, W - 8, H - 8, { alpha: 0.8, seed: 11, inset: 10 }); c.textBaseline = 'middle';
   // your five hearts, and the sweet tea that mends them
   for (let i = 0; i < maxHP; i++) drawHeartQ(c, 72 + i * 66, 64, 27, hp - i, game.healT > 0 ? '#e8705c' : low === 2 ? '#ef9a8c' : '#c0362e', lost ? clamp(hp + lost - i, 0, 1) - clamp(hp - i, 0, 1) : 0);
-  drawJug(c, 48, 98, 56, 80, T / jug, jug, ping || sipping); c.textAlign = 'left'; c.font = ft(25); c.fillStyle = PAL.whiskey; c.fillText('SWEET TEA', 134, 118); { const on = te('t_full') && jugFull() ? '+50% ROUNDS' : te('t_empty') && jugEmpty() ? '+50% DAMAGE' : te('t_drunk') && sipping ? 'X2 DAMAGE' : game.coneT > 0 ? 'BIGGER CONE' : ''; if (on) { c.font = ft(21); c.fillStyle = PAL.sage; c.fillText(on, 262, 153); } } c.font = fd(28); c.fillStyle = sipping ? PAL.sage : T < 0.25 ? 'rgba(244,234,210,0.5)' : PAL.cream; c.fillText(sipping ? 'DRINKING' : teaText(T), 134, 153);
+  drawJug(c, 48, 98, 56, 80, T / jug, jug, ping || sipping); c.textAlign = 'left'; c.font = ft(25); c.fillStyle = PAL.whiskey; c.fillText('SWEET TEA', 134, 118); { const on = te('t_full') && jugFull() ? '+50% ROUNDS' : te('t_empty') && jugEmpty() ? '+50% DAMAGE' : te('t_drunk') && sipping ? 'X2 DAMAGE' : game.coneT > 0 ? 'BIGGER CONE' : ''; if (on) { c.font = ft(21); c.fillStyle = PAL.sage; c.fillText(on, 275, 119); } } c.font = fd(28); c.fillStyle = sipping ? PAL.sage : T < 0.25 ? 'rgba(244,234,210,0.5)' : PAL.cream; c.fillText(sipping ? 'DRINKING' : teaText(T), 134, 153);
   // the time of night and what's in your pocket, over the take
   c.textAlign = 'center'; c.font = ft(28); c.fillStyle = PAL.whiskey; c.fillText(`${clockText(game.clock)}  ·  ${game.nickels}¢`, 512, 38); fitFont(c, game.score.toLocaleString(), 900, 58, 214); pressText(c, game.score.toLocaleString(), 512, 88, PAL.cream, 'rgba(156,42,42,0.85)', 4);
   if (combo) { c.font = fd(34); pressText(c, 'COMBO x' + combo, 512, 142, PAL.oxLight, 'rgba(20,15,11,0.9)', 3); } else { c.font = fd(28); c.fillStyle = 'rgba(244,234,210,0.8)'; c.fillText(hvHere() ? 'REST A SPELL' : 'WAVE ' + Math.max(1, game.wave), 512, 142); }
-  // rapid fire's bar, as long as it really is
-  const mx = HBAR.x, bw = HBAR.w * gain(lvl('r_bar')); c.textAlign = 'left'; c.font = ft(25); c.fillStyle = firing ? PAL.cream : CATS.rapid.color; c.fillText('RAPID FIRE', mx, 38);
-  roundRect(c, mx, HBAR.y, bw, HBAR.h, 7); c.fillStyle = 'rgba(244,234,210,0.09)'; c.fill(); c.strokeStyle = 'rgba(244,234,210,0.45)'; c.lineWidth = 2; c.stroke();
-  // smoke time's cigar
-  const cw = 134 * gain(lvl('s_size')), ch = 24 + 5 * lvl('s_size'), cy = 136; hudCigar(c, mx, cy - ch / 2, cw, ch); c.font = ft(25); c.textAlign = 'left'; const lab = S ? 'SMOKE TIME' : pct < 100 ? `CIGAR ${pct}%` : te('s_full') ? 'READY  +50%' : 'CIGAR READY'; c.fillStyle = S || puff ? PAL.cream : pct < 100 ? '#b8a888' : CATS.smoke.color; const lx = mx + cw + 14; if (lx + c.measureText(lab).width < 990) c.fillText(lab, lx, cy + 2); else { c.font = ft(21); c.textAlign = 'right'; c.fillText(lab, 984, 103); }
+  // smoke time's cigar: what's in it while you fill it, and then what's left of it
+  { const x = 660, full = !S && pct >= 100; c.textAlign = 'left'; c.font = ft(25); c.fillStyle = CATS.smoke.color; c.fillText('SMOKE TIME', x, 46); hudCigar(c, x, 68, 312, 44); c.font = fd(28); c.fillStyle = S ? PAL.ember : full ? PAL.sage : puff ? PAL.cream : pct > 0 ? 'rgba(244,234,210,0.8)' : 'rgba(244,234,210,0.5)'; c.fillText(S ? 'BURNING' : full ? 'READY' : pct > 0 ? pct + '%' : 'EMPTY', x, 145);
+    if (full && te('s_full')) { const w = c.measureText('READY').width; c.font = ft(21); c.fillStyle = PAL.sage; c.fillText('+50% DAMAGE', x + w + 16, 146); } }
   // the techniques you hold, lit while they're doing something, and what you're fighting for
   c.strokeStyle = 'rgba(244,234,210,0.3)'; c.lineWidth = 2; c.setLineDash([3, 9]); c.beginPath(); c.moveTo(44, 188); c.lineTo(980, 188); c.stroke(); c.setLineDash([]);
   CORES.forEach((C, i) => { const x = 44 + i * 146; drawMini(c, x, 202, 23, C.id); c.textAlign = 'left'; fitFont(c, C.short, 400, 23, 66); c.fillStyle = quiltFull(C.id) ? PAL.cream : 'rgba(244,234,210,0.68)'; c.fillText(C.short, x + 77, 222); const n = game.quilt.at[C.id].filter(v => v).length; c.font = fd(24); c.fillStyle = n ? PAL.whiskey : 'rgba(244,234,210,0.35)'; c.fillText(`${n}/9`, x + 77, 252); });
@@ -3815,7 +3793,7 @@ const STEPS = [
   { title: 'SHOOT THE TARGETS', lines: ['Pull the trigger to fire.', 'Keep squeezing the grip or you drop the gun.'] },
   { title: 'LET GO TO RELOAD', lines: ['Relax your grip and the gun drops.', 'You can do it any time: a full gun comes straight back.'] },
   { title: 'CATCH THE RELOAD', lines: ['Squeeze as the rings meet. Listen: tick, tick, CATCH.', 'The squeeze goes on the CATCH beat.'] },
-  { title: 'RAPID FIRE', lines: ['Keep the trigger held and the gun empties itself, fast.', 'The bar on its side is how much of that you have left.'] },
+  { title: 'RAPID FIRE', lines: ['Keep the trigger held and the gun empties itself, fast.', 'Let go of the trigger to stop. All it costs you is the rounds.'] },
   { title: 'THROW ONE', lines: ['Swing your arm forward, fast, and lift your finger off the grip on the way.', 'Too gentle and it only drops. In a fight, a thrown gun stuns.'] },
   { title: 'FREE PRACTICE', lines: ['The reloads speed up as you catch, up to fight speed.', 'Turn right and shoot the FIGHT sign when you are ready.'] },
 ];
@@ -3997,7 +3975,7 @@ function drawRelaxHUD() {
 function startRelax() {
   clearArena();
   Object.assign(game, { mode: 'relax', wave: 0, hp: CFG.baseHP, score: 0, kills: 0, headshots: 0, throwKills: 0, goldKills: 0, perfects: 0, combo: 0, bestCombo: 0,
-    rapid: 1, slow: 0, invuln: 0, spawnQueue: [], pending: null, boons: {}, line: {}, tech: {}, boonN: {}, healT: 0, lostT: 0, hintEmpty: true, smoke: 0, smokePing: 0, smokeWas: false, clarT: 0 });
+    slow: 0, invuln: 0, spawnQueue: [], pending: null, boons: {}, line: {}, tech: {}, boonN: {}, healT: 0, lostT: 0, hintEmpty: true, smoke: 0, smokePing: 0, smokeWas: false, clarT: 0 });
   Object.assign(relax, { step: 0, nice: 0, catches: 0, perfects: 0, misses: 0, streak: 0, best: 0, hits: 0, gunfu: 0, throws: 0, releases: 0,
     stepHits: 0, stepReleases: 0, stepStreak: 0, stepThrows: 0, stepGunfu: 0, stepRapid: 0, toss: RELAX_TOSS.start, last: '-', lastCol: 'rgba(244,234,210,0.5)' });
   if (actx) lp.frequency.setTargetAtTime(20000, actx.currentTime, 0.05);
@@ -4266,7 +4244,6 @@ const SYN = {                      // the built-in sounds; each one steps aside 
     if (!actx) return; const t = actx.currentTime, R = A.rate * (0.97 + Math.random() * 0.06), D = 1 / R; if (t - (rapBus['t' + side] || 0) < 0.045) return; rapBus['t' + side] = t; const d = rapidBus(side, pos);
     noise(d, t, 0.05 * D, { filter: 'highpass', freq: 1500 * R, gain: 0.42 }); noise(d, t, 0.10 * D, { filter: 'lowpass', freq: 2600 * R, to: 420 * R, gain: 0.55 }); tone(d, t, 0.07 * D, 200 * R, { to: 60 * R, gain: 0.6 });
   },
-  barDry(pos) { if (!actx) return; const t = actx.currentTime, d = out(pos, 0.7); [880, 740, 587].forEach((f, i) => woodblock(d, t + i * 0.05, f, 0.32 - i * 0.05)); tone(d, t, 0.22, 420, { type: 'triangle', to: 180, gain: 0.12 }); },      // the bar's run out: winding down
   bane() { if (!actx) return; const t = actx.currentTime, d = out(null, 0.9); strum(d, [82.41, 87.31, 123.47, 174.61], t, { spread: 0.03, gain: 0.3, hold: 0.5, release: 0.35 }); tone(d, t, 0.6, 62, { to: 38, gain: 0.55 }); },      // the sour one in the pack
   dry(pos) { if (!actx) return; const t = actx.currentTime, d = out(pos, 0.5); tone(d, t, 0.02, 1800, { type: 'square', gain: 0.25 }); tone(d, t + 0.025, 0.03, 900, { type: 'square', gain: 0.18 }); },
   whoosh(pos) { if (!actx) return; const t = actx.currentTime, R = A.rate, D = 1 / R; noise(out(pos, 0.8), t, 0.26 * D, { freq: 350 * R, to: 2200 * R, q: 1.6, gain: 0.7, attack: 0.03 }); },
@@ -5296,9 +5273,9 @@ function coalBurst(m) {            // a coal hound goes up like a stove
   if (Math.hypot(head.pos.x - c.x, head.pos.z - c.z) < 1.3) hurtPlayer({ def: { hit: 0.5 } });
 }
 const notReal = m => m.def.ai === 'note' || m.def.ai === 'shadow';      // Scratch's notes and his shadows: no credit for those
-function rewardHit(m, o, dealt) {  // a headshot fills a bit of your cigar, and one with an ordinary round puts a bit back in rapid fire's bar
+function rewardHit(m, o, dealt) {  // a headshot fills a bit of your cigar
   const s = o.shot; if (!s || !(dealt > 0)) return; s.hit = true;
-  if (o.head && !s.head) { s.head = true; if (game.state === 'wave') { if (!s.rapid) rapidBuild(CFG.rapidHead); if (!notReal(m) && !(m.elite && m.armorHP > 0)) smokeShot('head', s.rapid ? CFG.smokeRapid : 1); } }
+  if (o.head && !s.head) { s.head = true; if (game.state === 'wave' && !notReal(m) && !(m.elite && m.armorHP > 0)) smokeShot('head', s.rapid ? CFG.smokeRapid : 1); }
 }
 function freezeMonster(m) {
   if (m.dead || m.def.boss || m.def.ghost || m.def.ai === 'note') return;   // bosses shrug the hex off
@@ -5425,29 +5402,23 @@ function empImpact(p) {
   for (let i = 0; i < 24; i++) sparkFx.emit(p.x, p.y, p.z, rand(-3, 3), rand(-0.8, 3.6), rand(-3, 3), 1, rand(0.7, 0.9), 0.28, rand(0.014, 0.03), rand(0.22, 0.48), 5, 2);
 }
 // ---------------------------------------------------------------- RAPID FIRE: keep the trigger held
-// The first pull is an ordinary round. Keep it held and the gun empties itself, fast, with a wider aim cone, till you let go, the gun's dry or the
-// bar is. The rounds come out of the gun like any others; the bar is how much of it you've got in you, and both guns share the one. It fills by
-// itself while you're not at it, and headshots and skill shots with ordinary rounds put a bit back.
-const RAPID = { last: -9, hint: 0, used: 0 };
-function rapidBuild(a) { if (a > 0) game.rapid = Math.min(1, game.rapid + a); }
-function rapidOff(h) { h.hold = 0; if (h.rapid) { h.rapid = false; RAPID.last = now(); } }
+// The first pull is an ordinary round. Keep it held and the gun empties itself, fast, with a wider aim cone, till you let go or the gun's dry. The
+// rounds come out of the gun like any others, and that's all it costs you.
+const RAPID = { hint: 0, used: 0 };
+function rapidOff(h) { h.hold = 0; h.rapid = false; }
 function rapidFire(h, g, dt, t) {
   if (!h.trigger || !h.hold) { rapidOff(h); return; }
   if (t - h.hold < CFG.rapidHold || !(dt > 0)) return;
   if (g.twirl > 0) { g.nextRapid = t; return; }
   if (g.ammo <= 0) { rapidOff(h); return; }          // that's the gun empty: let go of it
-  if (!h.rapid) { if (game.rapid < 0.05) { rapidOff(h); return; }      // nothing left in you: it's one round a pull till it's built up
-    h.rapid = true; g.nextRapid = t; RAPID.used++; }
-  RAPID.last = t; game.rapid -= dt / stat.rapidBar(); g.hot = Math.min(1, (g.hot || 0) + dt * 1.6);
+  if (!h.rapid) { h.rapid = true; g.nextRapid = t; RAPID.used++; }
+  g.hot = Math.min(1, (g.hot || 0) + dt * 1.6);
   const gap = 1 / stat.rapidRate(); let n = 0; while (t >= g.nextRapid && g.ammo > 0 && !(g.twirl > 0) && n++ < 3) { fire(h, g, t, true); g.nextRapid += gap; } if (g.nextRapid < t) g.nextRapid = t;
-  if (game.rapid <= 0) { game.rapid = 0; rapidOff(h); sfx.barDry(h.pos); haptic(h, 0.5, 60); }
 }
-function updateRapid(dt, t) {        // the bar, on the sides of both guns and on your card
-  if (!(dt > 0)) return; if (t - RAPID.last > 0.45 && !halted()) rapidBuild(dt / CFG.rapidFill * (game.mode === 'relax' ? 4 : 1)); if (game.clarT > 0) game.clarT -= dt;
-  const f = game.rapid, hot = t - RAPID.last < 0.06, k = 0.5 + 0.5 * Math.sin(t * 22);
-  if (hot) meterMat.color.setRGB(1, 0.78 + 0.2 * k, 0.45 + 0.4 * k); else if (f < 0.12) meterMat.color.setRGB(0.62, 0.12, 0.06); else if (smokedOn()) meterMat.color.setRGB(1, 0.42 + 0.12 * k, 0.12); else meterMat.color.setRGB(0.95, 0.62, 0.16);
-  for (const h of handList) { const g = h.gun; if (!g) continue; for (const b of g.bars) { const u = b.userData; b.scale.z = Math.max(0.02, f); b.position.z = u.z + u.l / 2 * (1 - b.scale.z); }
-    if (g.hot > 0 && !h.rapid) { g.hot = Math.max(0, g.hot - dt * 0.7); if (Math.random() < dt * 26 * g.hot) { g.muzzle.getWorldPosition(V4); smokeFx.emit(V4.x, V4.y, V4.z, rand(-0.03, 0.03), rand(0.12, 0.26), rand(-0.03, 0.03), 0.62, 0.6, 0.57, rand(0.006, 0.012), rand(0.5, 0.9), -0.1, 1); } } }      // smoke off a hot barrel
+function updateRapid(dt) {           // smoke off a hot barrel, once you've let up
+  if (!(dt > 0)) return; if (game.clarT > 0) game.clarT -= dt;
+  for (const h of handList) { const g = h.gun; if (!g || !(g.hot > 0) || h.rapid) continue; g.hot = Math.max(0, g.hot - dt * 0.7);
+    if (Math.random() < dt * 26 * g.hot) { g.muzzle.getWorldPosition(V4); smokeFx.emit(V4.x, V4.y, V4.z, rand(-0.03, 0.03), rand(0.12, 0.26), rand(-0.03, 0.03), 0.62, 0.6, 0.57, rand(0.006, 0.012), rand(0.5, 0.9), -0.1, 1); } }
 }
 function fire(h, g, t, rapid) {
   g.lastShot = t;
@@ -5457,11 +5428,11 @@ function fire(h, g, t, rapid) {
   const quick = combat && !!h.aimFoe && t - h.aimFoe.aimFirst <= CFG.quickScope;     // only in the first 0.3 s of your sights ever being on this foe
   const core = emp ? 'emp' : rapid ? 'rapid' : 'bullet', mult = CORE[core].dmg, d = g.def, shot = { hit: false, head: false, emp, quick, rapid: !!rapid, live: combat, t, left: d.pellets, landed: false };
   g.muzzle.getWorldPosition(MZ);
-  aimAssist(MZ, h.dir, V1, stat.cone(rapid));
+  aimAssist(MZ, h.dir, V1, stat.cone(rapid)); const leg = AIMED.leg;
   for (let i = 0; i < d.pellets; i++) {
     V2.copy(V1);
     if (d.spread > 0) { V2.x += (Math.random() - 0.5) * 2 * d.spread; V2.y += (Math.random() - 0.5) * 2 * d.spread; V2.z += (Math.random() - 0.5) * 2 * d.spread; V2.normalize(); }
-    spawnBullet(MZ, V2, g.type, shot, { mult, emp, silver, rapid, core });
+    spawnBullet(MZ, V2, g.type, shot, { mult, emp, silver, rapid, core, leg });
   }
   g.kick = Math.min(rapid ? 0.12 : 0.7, g.kick + d.kick * (emp ? 1.4 : rapid ? 0.38 : 1));
   g.flash.visible = true; g.flashT = emp ? 0.08 : rapid ? 0.03 : 0.045; g.flash.rotation.z = Math.random() * Math.PI;
@@ -5752,6 +5723,7 @@ function updateHand(h, dt, t) {
     else if (h.phase === 'hover') attachGun(h, h.hoverGun);
     else if (h.phase === 'penalty' && game.mode === 'relax' && now() - h.missAt < 0.6) lateHint(h);
   }
+  if (h.phase === 'none' && !h.gun && !h.item && reloadsOn()) { h.phase = 'wait'; h.timer = CFG.tossDelay; }      // an empty hand with nothing on its way, however it got like that
   if (h.phase !== 'held' && h.phase !== 'none') updateReload(h, dt, t);
 
   const g = h.gun;
@@ -6233,22 +6205,23 @@ function deskReach(dt) {                 // the free hand goes up to your mouth 
 
 // ---------------------------------------------------------------- TRICKS: skill shots, the aim cone, stuns, rust, and the dials that count things down
 // A SKILL SHOT is a kill on a foe you'd only just laid sights on: hit it within 0.3 s of your sights finding it, don't miss after that, and have it
-// dead within 0.7 s. It puts a good piece of rapid fire's bar back, and fills a third of your cigar.
-const TEMP = new THREE.Vector3(), TEMP2 = new THREE.Vector3();
+// dead within 0.7 s. It fills a fifth of your cigar.
+const TEMP = new THREE.Vector3(), TEMP2 = new THREE.Vector3(), AIMED = { leg: null };      // AIMED: the leg of a charging Raw Head the last shot was bent onto
 // ---- the aim cone: a bullet fired close enough to a foe bends onto it
 function aimAssist(o, dir, out, cone) {
-  out.copy(dir);
+  out.copy(dir); AIMED.leg = null;
   if (game.state !== 'wave' && game.state !== 'intro') return out;
   const range = CFG.maxTravel; let best = Math.cos(cone), bp = null;
-  for (const m of monsters) if (m.spots && !m.dead) for (const sp of m.spots) { if (!sp.on || sp.shot) continue; TEMP.subVectors(sp.pos, o); const d = TEMP.length(), c = TEMP.dot(dir) / d; if (c > best && c > Math.cos(stat.cone(false) * LEGS.cone)) { best = c; bp = sp.pos; } }
+  for (const m of monsters) if (m.spots && !m.dead) for (const sp of m.spots) { if (!sp.on || sp.shot) continue; const run = m.state === 'charge', near = Math.cos(stat.cone(false) * (run ? LEGS.run.cone : LEGS.cone)); TEMP.subVectors(sp.pos, o); const d = TEMP.length(), c = TEMP.dot(dir) / d; if (c > near && (!bp ? c > Math.min(best, near) : c > best)) { best = c; bp = sp.pos; AIMED.leg = run ? { m, sp } : null; } }
+  if (AIMED.leg) best = Math.cos(Math.acos(Math.min(1, best)) * LEGS.run.over);
   for (let late = 0; late < 2 && !(late && bp); late++) for (const m of monsters) {      // (one that's leaving only gets the help if there's nothing else you could mean)
     if (m.dead || m.thin || (m.state === 'away') !== (late > 0) || m.def.ai === 'shadow' || (m.def.ai === 'stalker' && m.mat.opacity < 0.4)) continue;
     for (const p of [m.headPos, m.capB]) {
       TEMP.subVectors(p, o); const d = TEMP.length(); if (d < 0.4 || d > range) continue;
-      const c = TEMP.dot(dir) / d; if (c > best) { best = c; bp = p; }
+      const c = TEMP.dot(dir) / d; if (c > best) { best = c; bp = p; AIMED.leg = null; }
     }
   }
-  if (supUp()) { const near = Math.cos(cone * 0.6); for (const p of [SUP.c, SUP.d]) { TEMP.subVectors(p, o); const c = TEMP.dot(dir) / TEMP.length(); if (c > best && c > near) { best = c; bp = p; } } }      // the supplies, if it's them you're nearest to
+  if (supUp()) { const near = Math.cos(cone * 0.6); for (const p of [SUP.c, SUP.d]) { TEMP.subVectors(p, o); const c = TEMP.dot(dir) / TEMP.length(); if (c > best && c > near) { best = c; bp = p; AIMED.leg = null; } } }      // the supplies, if it's them you're nearest to
   if (bp) out.subVectors(bp, o).normalize();
   return out;
 }
@@ -6274,7 +6247,7 @@ function isSkillShot(m, o) {        // sights on it -> hit it within 0.3 s -> no
   return m.firstHitT - m.aimFirst <= CFG.quickScope && now() - m.aimFirst <= CFG.skillKill && game.lastMissT < m.firstHitT;
 }
 function skillShot(m, shot) {
-  game.skills = (game.skills || 0) + 1; game.score += 150; if (!shot.rapid) rapidBuild(CFG.rapidSkill); smokeShot('skill');
+  game.skills = (game.skills || 0) + 1; game.score += 150; smokeShot('skill');
   popup('SKILL SHOT', overHead(m, 0.5), '#4fb6ff', 1.875); sfx.skillShot(m.headPos);   // big and blue
   say('skill-shot', { delay: 0.2 });
 }
@@ -6338,7 +6311,8 @@ function updateDials() {
 // Before he charges he plants himself half side-on to you, the way a bull does when it's sizing you up, and one of his legs lights up: a small spot low down
 // on it, with a ring closing in that says how long you've got. Shoot it and that leg goes from under him: down he comes, and there's no charge. Every time
 // he's been shot to pieces and pulled himself back together it takes one leg more: one, then two, then three. Any you haven't got to are still lit while he
-// comes at you, and each one you have takes some of the speed off him. A leg you've shot stays shot till he's been down: he limps about on the rest.
+// comes at you, bigger than before, and you can have him down in the middle of a charge: his skull doesn't get in the way of them, and a bullet that's going
+// for one stays on it while it runs. Each one you've had takes some of the speed off him. A leg you've shot stays shot till he's been down: he limps about on the rest.
 // And there's no getting round it: his health stops at a mark in each of the three till you've had him off his feet.
 const LEGS = {
   time: [2.6, 3.6, 4.6],               // how long he stands there and lets you, with one leg to shoot, or two, or three
@@ -6347,6 +6321,7 @@ const LEGS = {
   first: 0.40, each: 0.16,             // the first lights up this long after he starts to turn, and the rest one after another
   near: 5.2,                           // closer to you than this, he backs off first: you couldn't see his legs for the card under your nose
   r: 0.085, cone: 0.75,                // how near the middle of one a bullet has to pass (metres), and how much of your aim's usual help you get with it
+  run: { r: 0.15, cone: 3.6, over: 0.5, size: 1.55, deep: 2.8 },      // the same while he's charging: bigger, more help (and it's the leg you're after unless you're twice as near his skull), and a shot into the front of him carries this far through to a leg behind (metres)
   slow: 0.75,                          // each one shot leaves him this much of his speed
   mark: [0.70, 0.40, 0.03],            // how much of his health he'll hold on to till you've had him down: the first time, after he's rebuilt once, and after twice
   down: [1.8, 2.4, 3.0], up: 0.5,      // how long he's down for it, and how much of that is getting up again
@@ -6396,16 +6371,17 @@ function updateRawSpots(m, dt) {
     const q = legMarks[i]; if (!sp.on && !sp.shot && (coming || m.st >= sp.at)) { sp.on = true; sp.fresh = true; }
     if (!sp.on || sp.shot) { q.halo.visible = q.ring.visible = q.coal.visible = false; return; }
     sp.t += dt; legPoint(m, sp.leg, sp.pos); if (sp.fresh) { sp.fresh = false; sfx.spotOn(sp.pos); }
-    const left = coming ? 0 : clamp(1 - (m.st - sp.at) / (all - sp.at), 0, 1), hot = coming || left < 0.3, pop = 1 + 0.9 * Math.exp(-sp.t * 9), beat = 1 + 0.10 * Math.sin(m.t * (hot ? 30 : 15));
+    const left = coming ? 0 : clamp(1 - (m.st - sp.at) / (all - sp.at), 0, 1), hot = coming || left < 0.3, pop = (1 + 0.9 * Math.exp(-sp.t * 9)) * (sp.big = damp(sp.big || 1, coming ? LEGS.run.size : 1, 14, dt)), beat = 1 + 0.10 * Math.sin(m.t * (hot ? 30 : 15));
     q.coal.position.copy(sp.pos); q.coal.scale.setScalar(0.105 * pop * beat); q.coal.visible = true;
     q.halo.position.copy(sp.pos); q.halo.scale.setScalar(0.34 * pop * beat); q.halo.material.color.setHex(hot ? 0xff5a20 : 0xffa040); q.halo.material.opacity = 0.75; q.halo.visible = true;
-    q.ring.visible = !coming; q.ring.position.copy(sp.pos); q.ring.scale.setScalar(0.17 + 0.52 * left); q.ring.material.color.setHex(hot ? 0xff6a3a : 0xf6e7c0); q.ring.material.opacity = Math.min(1, sp.t / 0.12) * 0.95;
+    q.ring.visible = true; q.ring.position.copy(sp.pos); q.ring.scale.setScalar((0.17 + 0.52 * left) * (coming ? sp.big * beat : 1)); q.ring.material.color.setHex(hot ? 0xff6a3a : 0xf6e7c0); q.ring.material.opacity = Math.min(1, sp.t / 0.12) * 0.95;
   });
 }
-function segHitSpot(a, b) {            // the nearest lit spot a bullet's path passes through
+const legRuns = m => !!m && !m.dead && !!m.spots && m.state === 'charge';
+function segHitSpot(a, b, only) {      // the nearest lit spot a bullet's path passes through
   let best = null; LV1.subVectors(b, a); const L2 = LV1.lengthSq(); if (L2 < 1e-9) return null;
-  for (const m of monsters) { if (m.dead || !m.spots) continue;
-    for (const sp of m.spots) { if (!sp.on || sp.shot) continue; const t = clamp(LV2.subVectors(sp.pos, a).dot(LV1) / L2, 0, 1); if (LV2.copy(a).addScaledVector(LV1, t).distanceTo(sp.pos) <= LEGS.r && (!best || t < best.s)) best = { m, sp, s: t }; } }
+  for (const m of monsters) { if (m.dead || !m.spots || (only && m !== only)) continue; const r = legRuns(m) ? LEGS.run.r : LEGS.r;
+    for (const sp of m.spots) { if (!sp.on || sp.shot) continue; const t = clamp(LV2.subVectors(sp.pos, a).dot(LV1) / L2, 0, 1); if (LV2.copy(a).addScaledVector(LV1, t).distanceTo(sp.pos) <= r && (!best || t < best.s)) best = { m, sp, s: t }; } }
   return best;
 }
 function hitSpot(ws, b, p) {
@@ -7718,10 +7694,11 @@ function updateHaints(gdt, dt, t) {
     if (h.t > 18) dispelHaint(h, false);
   }
 }
+function haintRobs() { const lost = game.slow > 0 ? 0 : Math.min(game.smoke, CFG.smokeHaint); game.smoke -= lost; return lost > 0.005; }      // blows on your cigar (not while it's burning)
 function haintRides(h) {
   dispelHaint(h, false);
-  const lost = Math.min(game.rapid, 0.4); game.rapid -= lost; if (game.slow > 0) game.slow = Math.max(0.05, game.slow - 0.2 * game.slowTotal);
-  popup(lost > 0.02 ? 'HAINT RODE YOU: BAR DOWN' : 'HAINT RODE YOU', wD.copy(head.pos).addScaledVector(head.fwd, 0.9), PAL.haint, 0.75);
+  const lost = haintRobs(); if (game.slow > 0) game.slow = Math.max(0.05, game.slow - 0.2 * game.slowTotal);
+  popup(lost ? 'HAINT RODE YOU: CIGAR DOWN' : 'HAINT RODE YOU', wD.copy(head.pos).addScaledVector(head.fwd, 0.9), PAL.haint, 0.75);
   sfx.chill(); for (const hd of handList) haptic(hd, 0.7, 160);
   for (let k = 0; k < 40; k++) sparkFx.emit(head.pos.x + rand(-0.3, 0.3), head.pos.y + rand(-0.3, 0.2), head.pos.z + rand(-0.3, 0.3), rand(-1, 1), rand(-0.5, 1), rand(-1, 1), 0.66, 0.86, 0.82, 0.03, rand(0.3, 0.7), -0.3, 2);
 }
@@ -8902,7 +8879,6 @@ const Z2FOES = {      // the same table as MTYPES. Speeds are times the wave's o
 };
 const Z2T = {         // the feel of them, all in one place
   moonOn: 0.42, moonOff: 0.26,                    // how much moonlight makes a haint solid, and how little lets it go
-  haintDrain: 0.25,                               // how much of rapid fire's bar it takes with it when it goes through you
   ring: 3.3, airK: 2, airStop: 3, daze: 1.3,      // the gamecock's circle; a shot while he's jumping does double, and his wing's no help to him; this much knocks him out of the air, and he's this long getting up
   react: [0.20, 0.34], patience: [8, 11],         // how soon he goes when a gun leaves your hand; how long he'll wait if none does
   cobHold: 3.0, fleeK: 1.5,                       // a stolen gun's replacement can't come before this; how much faster he runs with it
@@ -9129,7 +9105,7 @@ function z2Through(a, b) {            // a shot goes through one that isn't all 
   }
 }
 function z2Drain() {
-  const lost = Math.min(game.rapid, Z2T.haintDrain); game.rapid -= lost; sfx.chill(); if (lost > 0.02) popup('COLD FINGERS: BAR DOWN', PV.copy(head.pos).addScaledVector(head.fwd, 0.9), PAL.haint, 0.7);
+  sfx.chill(); if (haintRobs()) popup('COLD BREATH: CIGAR DOWN', PV.copy(head.pos).addScaledVector(head.fwd, 0.9), PAL.haint, 0.7);
   for (let k = 0; k < 40; k++) sparkFx.emit(head.pos.x + rand(-0.35, 0.35), head.pos.y + rand(-0.5, 0.2), head.pos.z + rand(-0.35, 0.35), rand(-1, 1), rand(-0.4, 0.9), rand(-1, 1), 0.66, 0.88, 1, 0.03, rand(0.3, 0.8), -0.3, 2);
 }
 // ---- a shot at the gamecock. His wing's armour, like Buh Bear's door: gold, and it soaks body shots till it breaks. Off the ground he can't hold it up
@@ -9162,7 +9138,7 @@ function z2Lose(m) { const L = m.loot; m.loot = null; if (L && L.g) L.g.dispose(
 function z2GunBack(m) {               // you got him: it comes back loaded. Be ready for it
   const L = m.loot; m.loot = null; if (!L) return; if (L.coins) { spillCoins(m.capB.clone(), L.coins + 2); return; }
   const g = L.g, ok = x => x.obj && !x.gun && !x.incoming && x.phase !== 'hover' && (!x.item || x.item === 'cob'), to = ok(L.h) ? L.h : ok(otherHand(L.h)) ? otherHand(L.h) : null; scene.attach(g.mesh); g.mesh.scale.setScalar(1); overHead(m, 0.45);
-  if (!to || game.state !== 'wave') { g.dispose(); rapidBuild(0.25); popup('GOT IT BACK', PV, PAL.sage, 1.0); return; }
+  if (!to || game.state !== 'wave') { g.dispose(); popup('GOT IT BACK', PV, PAL.sage, 1.0); return; }
   if (to.item === 'cob') cobDrop(to); loadGun(g); g.state = 'incoming'; g.spinAxis.set(1, 0, 0); g.back = true; to.incoming = g; to.phase = 'incoming'; to.nextType = null; to.inStart.copy(g.mesh.position); to.inStart.y = Math.max(to.inStart.y, 0.5); to.inT = 0; to.inDur = clamp(to.inStart.distanceTo(to.pos) / 7.5, 0.75, 1.35); to.cued = false; to.tickIdx = 0;
   popup('HERE IT COMES!', PV, PAL.sage, 1.15); sfx.gunBack(to.inStart); sfx.toss(V2.copy(to.inStart).lerp(to.pos, 0.5), to.inDur);
 }
@@ -10390,7 +10366,7 @@ function startRun() {
   coach.mesh.visible = false; sign.mesh.visible = false; roads.visible = !inHall();
   for (const tg of targets) { tg.dead = true; tg.respawn = 0; tg.grp.visible = false; }
   Object.assign(game, { mode: 'fight', wave: from - 1, hp: stat.maxHP(), score: 0, kills: 0, headshots: 0, throwKills: 0, goldKills: 0, perfects: 0, combo: 0, bestCombo: 0,
-    lastKillT: -99, recentKills: [], rapid: 1, slow: 0, invuln: 0, spawnQueue: [], introStep: 0, newBest: false,
+    lastKillT: -99, recentKills: [], slow: 0, invuln: 0, spawnQueue: [], introStep: 0, newBest: false,
     pending: null, boons: {}, healT: 0, lost: 0, lostT: 0, hintEmpty: false, smoke: TRYING ? 1 : 0, smokePing: 0, smokeWas: false, clarT: 0,
     tea: CFG.teaJug, quilt: newQuilt(), coneT: 0, line: {}, tech: {}, boonN: { rapid: 0, toss: 0, smoke: 0, tea: 0 }, skills: 0, lastMissT: -99, slowTotal: 0, dealWas: 0,
     clock: clockMin(from), nickels: 0, rewards: [], nextBoss: null, toJuke: false, deal: null, song: null, charmUsed: false,
@@ -10601,7 +10577,7 @@ function coachFight(t) {             // the first night or two: a word about eac
   if (game.runs > 2 || annT < annDur && ann.mesh.visible || game.stateT < 5) return; const near = monsters.some(m => !m.dead && Math.hypot(m.root.position.x - head.pos.x, m.root.position.z - head.pos.z) < 9), k = RAPID.hint; if (!near || t - (RAPID.told || -99) < 14) return;
   const told = (bit, a, b) => { RAPID.hint |= bit; RAPID.told = t; announce(a, b, PAL.whiskey, 2.4, 0.34); };
   if (!(k & 4) && !RAPID.smokes && cigarReady()) told(4, "YOUR CIGAR'S FULL", 'LET GO OF BOTH GUNS, THEN PULL BOTH TRIGGERS');
-  else if (!(k & 1) && !RAPID.used) told(1, 'KEEP THE TRIGGER HELD', 'RAPID FIRE, TILL THE BAR OR THE GUN RUNS DRY');
+  else if (!(k & 1) && !RAPID.used) told(1, 'KEEP THE TRIGGER HELD', 'RAPID FIRE, TILL THE GUN RUNS DRY');
   else if (!(k & 8) && !RAPID.smokes && game.smoke > 0 && !cigarReady()) told(8, 'FILL YOUR CIGAR', 'HEADSHOTS, DOUBLES AND SKILL SHOTS DO IT');
   else if (!(k & 2) && !RAPID.thrown && game.wave > 1) told(2, 'THROW ONE AT THEM', 'SWING FORWARD, FINGER OFF THE GRIP: IT STUNS THEM');
 }
@@ -10750,7 +10726,7 @@ function loop() {
     A.rate = game.slow > 0 ? 0.6 : 1;
     const gdt = dt * game.timeScale; game.time += gdt;
     for (const h of handList) { updateHand(h, dt, t); updateAimTrack(h, t); }
-    updateRapid(dt, t);                // rapid fire's bar
+    updateRapid(dt);                   // smoke off a hot barrel
     updateKit(dt, t);                  // the jar on your belt, the lighter, the cigar
     updateGame(dt, gdt, t);
     updateMonsters(gdt); updateInk(); updateHeaps(gdt); updateHell(gdt, dt); devilTalk(dt);
@@ -10792,7 +10768,7 @@ window.GUNFU = { land: { LAY, lay, layTex, layShow, layBuild, hz, hzBuild, LAYBI
   endRun, clockText, SONGS, SPECIAL, jukeInfo: jukeCardInfo,
   bars, opts, updateBars,
   kit: { KIT, tea, lighter, cigar, body, pourTea, takeTea, teaBack, pullSmoke, callGuns, gunsLocked, loadGun, hangGun, swingOf, lightCigar, deskKit, freeHand, byHead, sipHand, thirsty, SMOKE, smokeBuild, smokeShot, smokeFx, cigarReady, startSmokeTime, endBulletTime },
-  deck: { DECK, LINES, TECH, TK, GATE_CATS, CATS, lvl, te, gain, raiseLine, dealPacks, holdPack, showPacks, packWorth, techsLeft, boonsLeft, techActive, RAPID, rapidBuild, stunMonster, repelFoe, isSkillShot, hudTags, drawHUD, bullets, packPlane, drawPackCard, drawPackHead, PACK }, INK, setInk, updateInk, inkGeo,
+  deck: { DECK, LINES, TECH, TK, GATE_CATS, CATS, lvl, te, gain, raiseLine, dealPacks, holdPack, showPacks, packWorth, techsLeft, boonsLeft, techActive, RAPID, stunMonster, repelFoe, isSkillShot, hudTags, drawHUD, bullets, packPlane, drawPackCard, drawPackHead, PACK }, INK, setInk, updateInk, inkGeo,
   world: { brk, scn, haints, coins, debris, amb, PROP_DEFS, SCENE_DEFS, TPL, WMODELS, WLOADED, tplFor, refreshProps, addProp, breakProp, hitProp, spillCoins, spawnHaint, buildScenery, segHitWorld, fireLight } };
 </script>
 </body>
