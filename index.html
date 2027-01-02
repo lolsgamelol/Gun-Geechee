@@ -397,6 +397,9 @@ $('modeRelax').addEventListener('click', () => setMenuMode('relax'));
 if (ZONE2) { menuMode = 'fight'; const t = document.querySelector('.tag b'); if (t) t.textContent = 'THE COTTON WAREHOUSE'; const li = document.querySelector('.how li'); if (li) li.innerHTML = '<b>Zone two, being built.</b> Six waves, midnight on. <b>Wharf rats</b> come in at the windows and down the posts. <b>Haints</b> can only be hit in moonlight, or in smoke time. The <b>gamecock</b>\'s wing is armour: go for his head, or let go of a gun to make him jump. Shots do double while he\'s jumping, and two will knock him down. The <b>Pack Rat</b> takes your gun and leaves you a corncob: shoot him and the gun comes back.'; }
 
 // ---------------------------------------------------------------- renderer / scene
+// three.js draws a see-through, two-sided surface twice (its back, then its front), and sets its material up all over again for each, every frame, for each eye. Nearly all
+// of ours are flat, so once looks just the same. (twoPass: true on a material that does need it)
+Object.defineProperty(THREE.Material.prototype, 'forceSinglePass', { configurable: true, get() { return !this.twoPass; }, set() { /* it's twoPass that says */ } });
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -423,7 +426,7 @@ const NIGHT = 0x151926, HZ = { moonAz: Math.atan2(-17, 27), far: 2.72 };      //
   for (let i = 0; i < 170; i++) { const px = Math.random() * 256, py = Math.random() * 256; x.beginPath(); x.moveTo(px, py); x.lineTo(px + (Math.random() - 0.5) * 6, py - 3 - Math.random() * 6); x.stroke(); }   // dry grass
   const tex = new THREE.CanvasTexture(c); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(22, 22); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
   const floor = new THREE.Mesh(new THREE.CircleGeometry(30, 64), new THREE.MeshLambertMaterial({ map: tex }));
-  floor.rotation.x = -Math.PI / 2; floor.position.y = -0.004; backdrop.add(floor); backdrop.userData.floor = floor;      // (plain ground: it's under the warehouse, and round the merchants. The crossroads has its own: see THE CROSSROADS' OWN GROUND)
+  floor.rotation.x = -Math.PI / 2; floor.position.y = -0.004; floor.renderOrder = 1; backdrop.add(floor); backdrop.userData.floor = floor;      // (plain ground: it's under the warehouse, and round the merchants. The crossroads has its own: see THE CROSSROADS' OWN GROUND)
   // night sky: dusty indigo at the horizon, black overhead, a scatter of stars
   const sky = new THREE.Mesh(new THREE.SphereGeometry(96, 40, 20), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { uMoon: { value: new THREE.Vector3(-17, 7.9, -27).normalize() } },
@@ -479,21 +482,20 @@ function setBackdrop(on) {
 
 // full-view tint for bullet time + damage (head-locked)
 const overlayMat = new THREE.ShaderMaterial({   // head-locked grade: faint old-film vignette + grain, sepia + scratches in slow blues, red when hurt
-  uniforms: { uSlow: { value: 0 }, uHurt: { value: 0 }, uFilm: { value: 0 }, uTime: { value: 0 } },
+  uniforms: { uSlow: { value: 0 }, uHurt: { value: 0 }, uFilm: { value: 0 }, uF: { value: 0 }, uA: { value: new THREE.Vector4() }, uB: { value: 1 } },      // uF: which frame of the film. uA: where its two scratches are, and whether there are any. uB: its flicker
   vertexShader: `varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-  fragmentShader: `uniform float uSlow; uniform float uHurt; uniform float uFilm; uniform float uTime; varying vec3 vDir;
+  fragmentShader: `uniform float uSlow; uniform float uHurt; uniform float uFilm; uniform float uF; uniform float uB; uniform vec4 uA; varying vec3 vDir;
     float h1(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     void main(){
       vec3 d = normalize(vDir); float c = clamp(-d.z, 0.0, 1.0); float vig = smoothstep(0.92, 0.3, c);
       vec2 uv = vec2(atan(d.x, -d.z), d.y);
-      float frame = floor(uTime * 18.0);
-      float grain = h1(floor(uv * 700.0) + frame * 1.37) - 0.5;
-      float s1 = (h1(vec2(frame, 1.7)) - 0.5) * 1.4, s2 = (h1(vec2(frame, 9.1)) - 0.5) * 1.4;
-      float seg1 = step(0.4, h1(vec2(floor(uv.y * 5.0), frame + 1.0))), seg2 = step(0.4, h1(vec2(floor(uv.y * 8.0), frame + 2.0)));   // broken, short-lived scratches
-      float scr = smoothstep(0.0022, 0.0, abs(uv.x - s1)) * step(0.75, h1(vec2(frame, 3.3))) * seg1 + smoothstep(0.0016, 0.0, abs(uv.x - s2)) * step(0.88, h1(vec2(frame, 5.5))) * seg2;
-      float flick = 0.94 + 0.06 * h1(vec2(frame, 7.7));
+      float grain = h1(floor(uv * 700.0) + uF * 1.37) - 0.5, scr = 0.0;
+      if (uSlow > 0.0) {      // broken, short-lived scratches
+        float seg1 = step(0.4, h1(vec2(floor(uv.y * 5.0), uF + 1.0))), seg2 = step(0.4, h1(vec2(floor(uv.y * 8.0), uF + 2.0)));
+        scr = smoothstep(0.0022, 0.0, abs(uv.x - uA.x)) * uA.z * seg1 + smoothstep(0.0016, 0.0, abs(uv.x - uA.y)) * uA.w * seg2;
+      }
       float aF = uFilm * (0.3 * vig * vig + abs(grain) * 0.05);
-      float aS = uSlow * ((0.2 + 0.5 * vig) * flick + scr * 0.15 + abs(grain) * 0.08);
+      float aS = uSlow * ((0.2 + 0.5 * vig) * uB + scr * 0.15 + abs(grain) * 0.08);
       float aH = uHurt * (0.12 + 0.7 * vig);
       float a = clamp(aF + aS + aH, 0.0, 0.92);
       vec3 sep = mix(vec3(0.34, 0.21, 0.1), vec3(0.95, 0.88, 0.72), clamp(scr, 0.0, 1.0));
@@ -768,6 +770,10 @@ const PVERT = `attribute vec3 aColor; attribute float aAlpha; attribute float aS
 const PFRAG = `varying vec3 vColor; varying float vAlpha;
   void main(){ vec2 c = gl_PointCoord - 0.5; float d = length(c); if (d > 0.5) discard;
     gl_FragColor = vec4(vColor, vAlpha * smoothstep(0.5, 0.15, d)); }`;
+const idle = () => game.state === 'wave' || game.state === 'pick' || game.state === 'haven';      // (till then they're drawn empty, so the headset's made their shaders)
+function showN(m, n) {                 // so many of them this frame
+  m.count = n; m.visible = n > 0 || !idle(); if (!n) return; for (const a of [m.instanceMatrix, m.instanceColor]) if (a) { a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true; }
+}
 class Particles {
   constructor(max, additive, order) {
     this.max = max; this.n = 0;
@@ -817,8 +823,8 @@ class Particles {
         i++;
       }
     }
-    this.geo.setDrawRange(0, this.n);
-    this.attrP.needsUpdate = true; this.attrC.needsUpdate = true; this.attrA.needsUpdate = true; this.attrS.needsUpdate = true;
+    this.geo.setDrawRange(0, this.n); this.points.visible = this.n > 0 || !idle(); if (!this.n) return;
+    for (const a of [this.attrP, this.attrC, this.attrA, this.attrS]) { a.clearUpdateRanges(); a.addUpdateRange(0, this.n * a.itemSize); a.needsUpdate = true; }
   }
 }
 const inkFx = new Particles(700, false, 19);
@@ -2589,8 +2595,7 @@ function updateBullets(dt) {
       bulletMesh.setMatrixAt(k, M4); bulletMesh.setColorAt(k, q ? q.c : b.emp ? EMPC : b.silver ? SILC : b.rapid ? RAPC : TRACER); k++;
     }
   }
-  z2Silver = false; bulletMesh.count = k; bulletMesh.instanceMatrix.needsUpdate = true;
-  if (bulletMesh.instanceColor) bulletMesh.instanceColor.needsUpdate = true;
+  z2Silver = false; showN(bulletMesh, k);
 }
 
 // ---------------------------------------------------------------- gold bullet beams
@@ -2662,8 +2667,7 @@ function updateCasings(dt) {
     const s = c.shell ? 1.7 : 1; S3.set(s, s * (c.shell ? 1.4 : 1), s);
     M4.compose(c.pos, Q1, S3); casingMesh.setMatrixAt(k, M4); casingMesh.setColorAt(k, c.shell ? SHELL : BRASS); k++;
   }
-  casingMesh.count = k; casingMesh.instanceMatrix.needsUpdate = true;
-  if (casingMesh.instanceColor) casingMesh.instanceColor.needsUpdate = true;
+  showN(casingMesh, k);
 }
 
 // ---------------------------------------------------------------- portals
@@ -5783,7 +5787,7 @@ function updateOverlay(dt, t) {
   const low = game.state === 'wave' && game.hp <= 1 ? 0.12 + 0.08 * Math.sin(t * 4) : 0;
   const film = opts.film ? 1 : 0;
   overlayMat.uniforms.uSlow.value = s; overlayMat.uniforms.uHurt.value = Math.max(game.hurtFx, low);
-  overlayMat.uniforms.uFilm.value = film; overlayMat.uniforms.uTime.value = t;
+  const U = overlayMat.uniforms, f = Math.floor(t * 18) % 4096; U.uFilm.value = film; if (f !== U.uF.value) { const h = b => { const v = Math.sin(f * 12.9898 + b * 78.233) * 43758.5453; return v - Math.floor(v); }; U.uF.value = f; U.uB.value = 0.94 + 0.06 * h(7.7); U.uA.value.set((h(1.7) - 0.5) * 1.4, (h(9.1) - 0.5) * 1.4, h(3.3) > 0.75 ? 1 : 0, h(5.5) > 0.88 ? 1 : 0); }
   overlay.visible = film > 0 || s > 0.01 || game.hurtFx > 0.01 || low > 0;
 }
 
@@ -7643,7 +7647,7 @@ function updateDebris(gdt) {
     wE.set(d.rot.x, d.rot.y, d.rot.z, 'XYZ'); wQ.setFromEuler(wE); wB.copy(d.sc).multiplyScalar(Math.min(1, d.life / 0.35));
     wM.compose(d.pos, wQ, wB); m.setMatrixAt(j, wM); m.setColorAt(j, d.col);
   }
-  for (let k = 0; k < 2; k++) { const m = debMeshes[k]; m.count = Math.min(cnt[k], DEB_N); m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+  for (let k = 0; k < 2; k++) showN(debMeshes[k], Math.min(cnt[k], DEB_N));
 }
 
 // ---- nickels: they spill out, bounce, then fly to your pocket
@@ -7676,7 +7680,7 @@ function updateCoins(gdt, dt) {
     c.rot.addScaledVector(c.ang, dt);
     if (k < COIN_N) { wE.set(c.rot.x, c.rot.y, c.rot.z, 'XYZ'); wQ.setFromEuler(wE); wM.compose(c.pos, wQ, wB.setScalar(1)); coinMesh.setMatrixAt(k++, wM); }
   }
-  coinMesh.count = k; coinMesh.instanceMatrix.needsUpdate = true;
+  showN(coinMesh, k);
 }
 
 // ---- haints: break the wrong bottle and the spirit it was holding gets out, and comes for you. Shoot it, or it rides you and takes the quick out of your fingers
@@ -8413,7 +8417,7 @@ const HALL_L = {
   holes: [[-2, 2.6, -11.5, -7], [-3.5, 1.2, -3.1, 1.7], [-2.4, 2.2, 6.6, 11.2]],
   yard: [['cypress', -15.5, -4.4, 0.4], ['oak', -23, 9.5, 2.0], ['oak', -21, -17, 0.6], ['truck', -13.6, 4.9, 1.3], ['fence', -20, -3.2, 1.5], ['fence', -20, 4.4, 1.6], ['corn', -12, -15.4, 0], ['corn', -13.4, 17, 1]],
 };
-const HALL = { g: new THREE.Group(), core: new THREE.Group(), full: new THREE.Group(), L: HALL_L, junk: [], ways: [], glow: [], built: false, vr: null };
+const HALL = { g: new THREE.Group(), core: new THREE.Group(), full: new THREE.Group(), L: HALL_L, junk: [], ways: [], glow: [], lit: [], halo: null, built: false, vr: null, q: new THREE.Quaternion(), v: new THREE.Vector3(), m: new THREE.Matrix4(), tint: new THREE.Color() };
 HALL.g.add(HALL.core, HALL.full); HALL.g.visible = false; scene.add(HALL.g);
 const inHall = () => game.zone === 2;
 const z2w = (x, z, y = 0, out = new THREE.Vector3()) => out.copy(game.center).addScaledVector(game.right, x).addScaledVector(game.front, -z).setY(y);      // from the plan to the room
@@ -8521,7 +8525,11 @@ function hallWarm() {                 // the hall's shaders, on scraps of geomet
   const M = z2Materials(), g = new THREE.Group(), q = new THREE.PlaneGeometry(0.1, 0.1); q.setAttribute('color', new THREE.Float32BufferAttribute(new Array(12).fill(1), 3));
   for (const k in M) if (M[k].isMaterial) g.add(new THREE.Mesh(q, M[k])); g.position.set(0, -40, 0); scene.add(g); renderer.compile(g, camera, scene); scene.remove(g); q.dispose();
 }
-function z2Clear() { for (const m of HALL.junk) { if (m.parent) m.parent.remove(m); if (m.isInstancedMesh) m.dispose(); else if (m.geometry && !m.isSprite) m.geometry.dispose(); } HALL.junk.length = 0; HALL.ways.length = 0; HALL.built = false; }
+function z2Clear() { for (const m of HALL.junk) { if (m.parent) m.parent.remove(m); if (m.isInstancedMesh) m.dispose(); else if (m.geometry && !m.isSprite) m.geometry.dispose(); } HALL.junk.length = 0; HALL.ways.length = 0; HALL.lit = []; HALL.halo = null; HALL.built = false; }
+function oneOf(L) {                     // a lot of flat pieces as one
+  const P = [], U = [], I = []; for (const g of L) { const b = P.length / 3; P.push(...g.attributes.position.array); U.push(...g.attributes.uv.array); for (const i of g.index.array) I.push(b + i); g.dispose(); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); g.setIndex(I); g.computeBoundingSphere(); return g;
+}
 // how they come in. On foot: the doors at each end, the side aisle, and the three gaps in the left wall. `at` is where the doorway's glow sits
 const Z2WAYS = [
   { id: 'A', at: [0, -28], p: [[0, -31], [0, -28], [0, -8]] }, { id: 'B', at: [6.05, -28.6], p: [[6.2, -32], [6.05, -28.6], [5.2, -24], [5.0, -6.2], [2.6, -3.6]] },
@@ -8557,16 +8565,20 @@ function hallBuild() {
   st([L.cols[0][0], L.h, z0], [L.cols[0][0], L.h, z1], 0.12);      // the long beam the columns carry: the rats' road
   for (const x of [x0 + (rx - x0) * 0.5, rx, rx + (x1 - rx) * 0.5]) { let a = z0; const Z = L.holes.filter(([p, q]) => x > p && x < q).sort((p, q) => p[2] - q[2]); for (const [, , c, d] of Z) { wood.stick([x, ya(x) + 0.05, a], [x, ya(x) + 0.05, c], 0.07, 0.07, 4, 1.2); a = d; } wood.stick([x, ya(x) + 0.05, a], [x, ya(x) + 0.05, z1], 0.07, 0.07, 4, 1.2); }
   const { full, core } = HALL; add(full, wall.build(M.wall)); add(full, roof.build(M.roof)); add(full, floor.build(M.floor)); add(core, iron.build(M.iron)); add(core, bale.build(M.bale)); add(core, booth.build(M.booth)); add(core, wood.build(M.wood));
-  for (const b of S) if (b.kind === 'glass') { const g = keep(new THREE.Mesh(new THREE.PlaneGeometry(b.s[0], b.s[1]), M.glass)); g.position.set(...b.c); g.rotation.y = b.yaw; g.renderOrder = 3; full.add(g); }
+  for (const m of full.children) m.renderOrder = 0.6;      // (after whatever's stood in front of them)
+  { const g = []; for (const b of S) if (b.kind === 'glass') g.push(new THREE.PlaneGeometry(b.s[0], b.s[1]).applyMatrix4(new THREE.Matrix4().makeRotationY(b.yaw).setPosition(...b.c))); const m = keep(new THREE.Mesh(oneOf(g), M.glass)); m.renderOrder = 3; full.add(m); }
   // the moonlight: shafts through the roof, and (in your own room, where the floor's yours) pools of it on the floor. A haint's solid in either
-  const shaft = (P, Q, len, dir) => { const g = new THREE.BufferGeometry(), a = [...P, ...Q, Q[0] - dir.x * len, Q[1] - dir.y * len, Q[2] - dir.z * len, P[0] - dir.x * len, P[1] - dir.y * len, P[2] - dir.z * len]; g.setAttribute('position', new THREE.Float32BufferAttribute(a, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 0], 2)); g.setIndex([0, 1, 2, 0, 2, 3]); const m = keep(new THREE.Mesh(g, M.shaft)); m.renderOrder = 21; core.add(m); };
+  const beams = [], shaft = (P, Q, len, dir) => { const g = new THREE.BufferGeometry(), a = [...P, ...Q, Q[0] - dir.x * len, Q[1] - dir.y * len, Q[2] - dir.z * len, P[0] - dir.x * len, P[1] - dir.y * len, P[2] - dir.z * len]; g.setAttribute('position', new THREE.Float32BufferAttribute(a, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 0], 2)); g.setIndex([0, 1, 2, 0, 2, 3]); beams.push(g); };
   const pool = (cx, cz, w, d, k = 1) => { const m = keep(new THREE.Mesh(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2), M.pool)); m.position.set(cx, 0.008, cz); m.renderOrder = 0.5; core.add(m); };
-  L.holes.forEach(([a, b, c, d], h) => { const Y = L.h + 1.6, mid = h === 1; for (let i = 0; i < 3; i++) { const u = (i + 0.5) / 3; if (mid && i === 1) continue; shaft([a + (b - a) * u, Y, c + 0.2], [a + (b - a) * u, Y, d - 0.2], Y / A2ROOF.y * 0.98, A2ROOF); shaft([a + 0.2, Y, c + (d - c) * u], [b - 0.2, Y, c + (d - c) * u], Y / A2ROOF.y * 0.98, A2ROOF); } if (!vr) { const t = (L.h + 1.4) / A2ROOF.y; pool((a + b) / 2 - A2ROOF.x * t, (c + d) / 2 - A2ROOF.z * t, b - a + 1.2, d - c + 1.2); } });
+  L.holes.forEach(([a, b, c, d], h) => { const Y = L.h + 1.6, mid = h === 1; for (let i = 0; i < (mid && vr ? 0 : 3); i++) { const u = (i + 0.5) / 3; if (mid && i === 1) continue; shaft([a + (b - a) * u, Y, c + 0.2], [a + (b - a) * u, Y, d - 0.2], Y / A2ROOF.y * 0.98, A2ROOF); shaft([a + 0.2, Y, c + (d - c) * u], [b - 0.2, Y, c + (d - c) * u], Y / A2ROOF.y * 0.98, A2ROOF); } if (!vr) { const t = (L.h + 1.4) / A2ROOF.y; pool((a + b) / 2 - A2ROOF.x * t, (c + d) / 2 - A2ROOF.z * t, b - a + 1.2, d - c + 1.2); } });
   for (const [a, b, c, d, , holes] of L.walls) if (a === x0 && c === x0) for (const [p, q, y0, y1, gl] of holes) { const s = Math.sign(d - b); for (const v of [0.25, 0.55, 0.85]) { const y = y0 + (y1 - y0) * v; shaft([x0, y, b + s * (p + 0.1)], [x0, y, b + s * (q - 0.1)], y / A2SIDE.y, A2SIDE); } if (!vr && !gl) { const w = y1 / A2SIDE.y * -A2SIDE.x; pool(x0 + w / 2, b + s * (p + q) / 2 - A2SIDE.z * (w / 2 / -A2SIDE.x), w + 0.8, q - p + 0.6); } }
-  Z2WAYS.forEach(w => { const h = keep(new THREE.Sprite(haloMat.clone())); h.scale.setScalar(3.2); h.position.set(w.at[0], 1.4, w.at[1]); h.material.opacity = 0.14; h.material.fog = false; h.renderOrder = 20; core.add(h); HALL.ways.push({ w, h, pulse: 0 }); });      // a glow in each way in, that swells when something's coming through it
-  HALL.glow = Z2WIN.map(at => { const h = keep(new THREE.Sprite(haloMat.clone())); h.scale.setScalar(2.2); h.position.set(...at); h.material.opacity = 0.10; h.material.fog = false; h.renderOrder = 20; core.add(h); return { h, pulse: 0 }; });
-  { const t = tplFor('props', 'lantern'); for (const l of L.lamps) { const h = keep(new THREE.Sprite(haloMat)), f = keep(new THREE.Sprite(flameMat)); h.scale.setScalar(1.3); h.position.set(...l); f.scale.set(0.05, 0.085, 1); f.position.set(...l); f.renderOrder = 23; core.add(h, f); for (const pt of t.parts) { const q = keep(new THREE.InstancedMesh(pt.geo, pt.mat, 1)); q.setMatrixAt(0, new THREE.Matrix4().makeTranslation(l[0], l[1] - t.size.y * 0.45, l[2])); q.instanceMatrix.needsUpdate = true; q.computeBoundingSphere(); core.add(q); } } }
-  if (vr) for (const [k, x, z, yaw] of L.yard) { const tpl = tplFor('scene', k), m = placeMatrix({ x, z, yaw, y: 0, s: 1, pitch: 0, roll: 0 }); for (const pt of tpl.parts) { const im = keep(new THREE.InstancedMesh(pt.geo, pt.mat, 1)); im.setMatrixAt(0, m); im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); full.add(im); } }      // what's outside, seen through the gaps
+  { const m = keep(new THREE.Mesh(oneOf(beams), M.shaft)); m.renderOrder = 21; core.add(m); }
+  // a glow in each way in, and in the windows with no glass, that swells when something's coming through it; and one round each lamp. They're all one thing to draw
+  Z2WAYS.forEach(w => HALL.ways.push({ w, pulse: 0, at: new THREE.Vector3(w.at[0], 1.4, w.at[1]), o: 0.12, s: 3.0, s1: 1.8 })); HALL.glow = Z2WIN.map(at => ({ pulse: 0, at: new THREE.Vector3(...at), o: 0.09, s: 2.0, s1: 1.4 }));
+  HALL.lit = [...HALL.ways, ...HALL.glow, ...L.lamps.map(l => ({ pulse: 0, at: new THREE.Vector3(...l), o: 1, s: 1.3, s1: 0 }))]; { const m = HALL.halo = keep(new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: haloMat.map, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }), HALL.lit.length)); m.frustumCulled = false; m.renderOrder = 20; HALL.lit.forEach((q, i) => m.setColorAt(i, HALL.tint.setScalar(0))); core.add(m); }
+  const many = (tpl, Ms, to) => { for (const pt of tpl.parts) { const q = keep(new THREE.InstancedMesh(pt.geo, pt.mat, Ms.length)); Ms.forEach((m, i) => q.setMatrixAt(i, m)); q.instanceMatrix.needsUpdate = true; q.computeBoundingSphere(); to.add(q); } };
+  { const t = tplFor('props', 'lantern'); for (const l of L.lamps) { const f = keep(new THREE.Sprite(flameMat)); f.scale.set(0.05, 0.085, 1); f.position.set(...l); f.renderOrder = 23; core.add(f); } many(t, L.lamps.map(l => new THREE.Matrix4().makeTranslation(l[0], l[1] - t.size.y * 0.45, l[2])), core); }
+  if (vr) for (const k of new Set(L.yard.map(y => y[0]))) many(tplFor('scene', k), L.yard.filter(y => y[0] === k).map(([, x, z, yaw]) => placeMatrix({ x, z, yaw, y: 0, s: 1, pitch: 0, roll: 0 })), full);      // what's outside, seen through the gaps
   // what a bullet stops on
   G.updateMatrixWorld(true); for (const b of S) { if (b.kind === 'glass') continue; const mw = new THREE.Matrix4().multiplyMatrices(G.matrixWorld, new THREE.Matrix4().compose(new THREE.Vector3(...b.c), new THREE.Quaternion().setFromAxisAngle(UP, b.yaw), new THREE.Vector3(1, 1, 1))), h = new THREE.Vector3(b.s[0] / 2, b.s[1] / 2, b.s[2] / 2), box = new THREE.Box3(h.clone().negate(), h), g = new THREE.BoxGeometry(...b.s).toNonIndexed(); scn.cols.push({ inv: mw.clone().invert(), box, tris: new Float32Array(g.attributes.position.array), hit: b.kind === 'iron' ? 'metal' : 'wood', c: new THREE.Vector3().setFromMatrixPosition(mw), r: h.length(), shell: b.kind === 'wall' }); g.dispose(); }
   full.visible = vr; outdoors(false);
@@ -8577,7 +8589,7 @@ function hallProps() {                // things to shoot for nickels, and lanter
   return { vr: true, ground: S.map(([x, z, s]) => ({ x, z, small: !!s })), hang: HALL_L.cols.filter(([x, z]) => Math.abs(z) < 12).slice(0, 5).map(([x, z]) => { const d = Math.hypot(x, z) || 1; return { x: x - x / d * 0.17, y: 2.15, z: z - z / d * 0.17 }; }), pump: [], mailbox: null, face: null, tree: null };
 }
 function updateHall(dt) {
-  if (!inHall()) return; HALL.g.visible = HALL.built && !cage.hidPortals && game.state !== 'menu'; for (const W of HALL.ways) { W.pulse = damp(W.pulse, 0, 1.4, dt); W.h.material.opacity = 0.12 + 0.75 * W.pulse; W.h.scale.setScalar(3.0 + 1.8 * W.pulse); } for (const W of HALL.glow) { W.pulse = damp(W.pulse, 0, 1.4, dt); W.h.material.opacity = 0.09 + 0.75 * W.pulse; W.h.scale.setScalar(2.0 + 1.4 * W.pulse); } updateChills(dt); updateCobs(dt);
+  if (!inHall()) return; HALL.g.visible = HALL.built && !cage.hidPortals && game.state !== 'menu'; if (HALL.halo && HALL.g.visible) { const m = HALL.halo, q = HALL.q.copy(HALL.g.quaternion).invert().multiply(head.quat); HALL.lit.forEach((W, i) => { W.pulse = damp(W.pulse, 0, 1.4, dt); m.setMatrixAt(i, HALL.m.compose(W.at, q, HALL.v.setScalar(W.s + W.s1 * W.pulse))); m.setColorAt(i, HALL.tint.setScalar(Math.pow(Math.min(1, W.o + 0.75 * W.pulse), 2.2))); }); m.instanceMatrix.needsUpdate = m.instanceColor.needsUpdate = true; } updateChills(dt); updateCobs(dt);
 }
 // ---- cold coming through a wall: where a haint's about to step out of the brick
 const chills = [];
@@ -10970,12 +10982,18 @@ vrBtn.addEventListener('click', () => startXR('immersive-vr'));
 $('startDesk').addEventListener('click', startDesktop);
 
 // ---------------------------------------------------------------- main loop
+// A headset asks for ninety frames a second. If one in ten of the last three seconds' has come late, it asks for seventy-two from then on: steady beats fast
+const PACE = { n: 0, late: 0, last: 0, slowed: false };
+function pace(s, t) {
+  const d = t - PACE.last; PACE.last = t; if (!s || PACE.slowed || paused || d > 0.25 || game.state !== 'wave') return; const hz = s.frameRate || 90; PACE.n++; if (d > 1.5 / hz) PACE.late++; if (PACE.n < 270) return;
+  const bad = PACE.late / PACE.n > 0.10; PACE.n = PACE.late = 0; if (!bad || hz < 80 || !s.updateTargetFrameRate || !s.supportedFrameRates || !Array.from(s.supportedFrameRates).some(v => Math.abs(v - 72) < 1)) return; PACE.slowed = true; try { s.updateTargetFrameRate(72).catch(() => {}); } catch (e) { /* it stays as it was */ }
+}
 let lastT = now();
 function loop() {
   const t = now(); let dt = Math.min(0.05, t - lastT); lastT = t;
   if (paused) dt = 0;
   stepBudget = 2; tinkBudget = 2;
-  if (renderer.xr.isPresenting) renderer.xr.updateCamera(camera);   // this frame's head pose for game logic
+  if (renderer.xr.isPresenting) { renderer.xr.updateCamera(camera); pace(renderer.xr.getSession(), t); }   // this frame's head pose for game logic
   if (isDesktop) updateDesktopInput(dt);
   updateHead(); updateFeet(dt); updateBody(dt);
   if (game.state !== 'menu') {
@@ -11017,7 +11035,7 @@ loadDoorModel(); loadGuitarModel(); loadFoeModels();      // any foe models you'
 loadKitModels();                       // models/sweet-tea.glb, lighter.glb and cigar.glb, if you've dropped them in
 
 // handy for testing from the console
-window.GUNFU = { land: { LAY, lay, layTex, layShow, layBuild, hz, hzBuild, LAYBITS }, hvSay, collectDebt, supplies: { DROP, SUP, sendSupplies, shotSupplies, pay, supUp, segHitSupplies, clearSupplies, buildDrop, dropSpots, dropUp, supLeft, dropNote, dealThree, giveGift, drawBill, domeTex }, havenStock, stallInfo, nightK, nightGap, atOnce, tossTime, fire, hit: { AWAY, HEX, leaves, goAway, sendHex, hexKind, hexFx, wayOut, downRoad, byDoor, aimAssist, AIMED }, legs: { LEGS, legMarks, legMark, legHeld, fallApart, startLegs, legCount, legsLeft, legPoint, tripRawHead, hideSpots, collapseRawHead, hitSpot, segHitSpot }, quilt: { CORES, CORE, HUES, HUE, PATCH, TIER2, has, qs, qon, q2, q2all, t2Open, wouldDo, spotsFor, fits, newTier2, patchSays, patchName, patchKey, billSays, coreSays, drawQuilt, rustOn, boonAt, BOON_SFX, sidesAt, shotHues, SHOT, POPS, arcs, firework, blast, sawBite, lightning, chainCall, wordInk, WORD, SKYBLUE, CHAINED, popup, announce, showTitle, stat, dmgPops, popups, bulletMesh, Z2HARD, TILE, newQuilt, newPatch, rollSize, growShape, turned, tidy, sewOn, unpick, addUp, bestSpot, patchHit, t2Short, hueShort, openSew, closeSew, sew, sewTurn, sewPick, sewAim, cellAt, BOARD, boomReady, comboN, feeling, jugFull, jugEmpty, drawBoard, drawPatch, TILE, TILE_TEX, hueMark, drawMini, drawNine, quiltFull, SIZES, quiltRings }, ROAD, IRON, Monster, sendIron, ironDown, throwBack, nextPick, dealThree, bossTime, roadOn, letGo, visitHaven, drawVeil, veil, askRaw, askQueen, askJuke, roadStops, halted, cardSays, raiseCards, zone2: { ZONE2, HALL, HALL_L, Z2T, Z2FOES, Z2WAVES, Z2CAP, Z2, RATWAYS, RATDOORS, CHILLS, COCKWAYS, Z2WAYS, z2Spawn, z2Moon, z2w, z2p, z2Steal, z2GunBack, z2Flee, hallBuild, wallChill, inHall, lastWave }, haven, HAVEN, enterHaven, havenRaise, stallInfo, HV_PLACE, HV_TALK, HV_STALL, DOOR, segHitMonster, props, game, monsters, hands, spawnMonster, startWave, CFG, GUNS, BOONS, stat, KIT, desk, camera, scene, renderer,
+window.GUNFU = { pace, PACE, overlayMat, land: { LAY, lay, layTex, layShow, layBuild, hz, hzBuild, LAYBITS }, hvSay, collectDebt, supplies: { DROP, SUP, sendSupplies, shotSupplies, pay, supUp, segHitSupplies, clearSupplies, buildDrop, dropSpots, dropUp, supLeft, dropNote, dealThree, giveGift, drawBill, domeTex }, havenStock, stallInfo, nightK, nightGap, atOnce, tossTime, fire, hit: { AWAY, HEX, leaves, goAway, sendHex, hexKind, hexFx, wayOut, downRoad, byDoor, aimAssist, AIMED }, legs: { LEGS, legMarks, legMark, legHeld, fallApart, startLegs, legCount, legsLeft, legPoint, tripRawHead, hideSpots, collapseRawHead, hitSpot, segHitSpot }, quilt: { CORES, CORE, HUES, HUE, PATCH, TIER2, has, qs, qon, q2, q2all, t2Open, wouldDo, spotsFor, fits, newTier2, patchSays, patchName, patchKey, billSays, coreSays, drawQuilt, rustOn, boonAt, BOON_SFX, sidesAt, shotHues, SHOT, POPS, arcs, firework, blast, sawBite, lightning, chainCall, wordInk, WORD, SKYBLUE, CHAINED, popup, announce, showTitle, stat, dmgPops, popups, bulletMesh, Z2HARD, TILE, newQuilt, newPatch, rollSize, growShape, turned, tidy, sewOn, unpick, addUp, bestSpot, patchHit, t2Short, hueShort, openSew, closeSew, sew, sewTurn, sewPick, sewAim, cellAt, BOARD, boomReady, comboN, feeling, jugFull, jugEmpty, drawBoard, drawPatch, TILE, TILE_TEX, hueMark, drawMini, drawNine, quiltFull, SIZES, quiltRings }, ROAD, IRON, Monster, sendIron, ironDown, throwBack, nextPick, dealThree, bossTime, roadOn, letGo, visitHaven, drawVeil, veil, askRaw, askQueen, askJuke, roadStops, halted, cardSays, raiseCards, zone2: { ZONE2, HALL, HALL_L, Z2T, Z2FOES, Z2WAVES, Z2CAP, Z2, RATWAYS, RATDOORS, CHILLS, COCKWAYS, Z2WAYS, z2Spawn, z2Moon, z2w, z2p, z2Steal, z2GunBack, z2Flee, hallBuild, wallChill, inHall, lastWave }, haven, HAVEN, enterHaven, havenRaise, stallInfo, HV_PLACE, HV_TALK, HV_STALL, DOOR, segHitMonster, props, game, monsters, hands, spawnMonster, startWave, CFG, GUNS, BOONS, stat, KIT, desk, camera, scene, renderer,
   hud, portals, selectables, thrownGuns, showCage, showBoons, pickChoice, freezeMonster, releaseGun, damageMonster, heal, hurtPlayer, feet,
   relax, targets, sign, coach, startRelax, gunModel: () => gunModel,
   audio: () => ({ actx, master, sfx, SYN, music, sound, gtr: GTR.length, crackle: !!crackleBuf, duckBus, voiceBus }), cage, CAGE, cageLight,
