@@ -345,7 +345,7 @@ const stat = {                     // everything the cards change, worked out fr
   gulpTime: () => CFG.teaGulp / (1 + (te('t_fast') ? TK.fast : 0) + (te('s_sip') && game.slow > 0 ? TK.sip : 0)),      // and to drink
   mends: () => te('s_heal') && game.slow > 0 ? TK.heal : 1,                             // hearts to a heart of tea
   rateMult: () => game.song === 'fast' ? 1.25 : 1,
-  cone: (rapid, core) => CFG.assistCone * (rapid ? CFG.rapidCone : 1) * (1 + (game.coneT > 0 ? TK.cone : 0) + (core ? q2(core, 'crit') * TIER2.cone : 0)),      // how close to a foe a bullet has to be to bend onto it
+  cone: rapid => CFG.assistCone * (rapid ? CFG.rapidCone : 1) * (1 + (game.coneT > 0 ? TK.cone : 0) + q2all('crit') * TIER2.cone),      // how close to a foe a bullet has to be to bend onto it
   chamber: n => (te('t_full') && jugFull() ? Math.round(n * (1 + TK.topped)) : n) + q2all('chain') * TIER2.rounds,        // rounds to a gun
   empN: () => 1 + q2all('rust') * TIER2.emp,                                            // how many of them are empowered, from the first
   quick: () => 1 + q2all('grenade') * TIER2.reload,                                     // how much faster the next gun gets to you
@@ -2526,12 +2526,12 @@ function segHitMonster(a, b, extra, exclude) {
 }
 
 // ---------------------------------------------------------------- bullets (instanced tracers)
-const MAX_BULLETS = 220;
+const MAX_BULLETS = 220, MAX_STREAKS = 640;      // (a bullet with a few colours to it is a streak of each, end to end)
 const bulletMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1),
-  new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }), MAX_BULLETS);
+  new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }), MAX_STREAKS);
 bulletMesh.frustumCulled = false; bulletMesh.count = 0; bulletMesh.renderOrder = 22; scene.add(bulletMesh);
 const TRACER = new THREE.Color(0xffe2a8), ICE = new THREE.Color(0x9fe0d4), EMPC = new THREE.Color(0xffb02a), RAPC = new THREE.Color(0xffa860), SILC = new THREE.Color(0xe8f4ff);
-for (let i = 0; i < MAX_BULLETS; i++) bulletMesh.setColorAt(i, TRACER);
+for (let i = 0; i < MAX_STREAKS; i++) bulletMesh.setColorAt(i, TRACER);
 const bullets = [];
 for (let i = 0; i < MAX_BULLETS; i++) bullets.push({ active: false, pos: new THREE.Vector3(), vel: new THREE.Vector3(), dmg: 0, pierce: 0, life: 0, travel: 0, impulse: 0, freeze: false, shot: null, hitSet: new Set() });
 function spawnBullet(origin, dir, type, shot, o) {
@@ -2578,15 +2578,16 @@ function updateBullets(dt) {
         continue;
       }
       b.travel += V1.distanceTo(V2); b.pos.copy(V2); b.life += dt;
-      if (b.emp) for (let i = 0; i < 3; i++) { const k = Math.random(); sparkFx.emit(V1.x + (V2.x - V1.x) * k, V1.y + (V2.y - V1.y) * k, V1.z + (V2.z - V1.z) * k, rand(-0.25, 0.25), rand(-0.1, 0.35), rand(-0.25, 0.25), 1, rand(0.55, 0.8), 0.15, rand(0.008, 0.014), rand(0.15, 0.3), 0.6, 3); }   // its ember trail
+      if (b.emp) for (let i = 0, H = shotHues(b.core); i < 3; i++) { const k = Math.random(), q = H && H[(Math.random() * H.length) | 0]; sparkFx.emit(V1.x + (V2.x - V1.x) * k, V1.y + (V2.y - V1.y) * k, V1.z + (V2.z - V1.z) * k, rand(-0.25, 0.25), rand(-0.1, 0.35), rand(-0.25, 0.25), q ? q.r : 1, q ? q.g : rand(0.55, 0.8), q ? q.b : 0.15, rand(0.008, 0.014) * (q ? 1.5 : 1), rand(0.15, 0.3), 0.6, 3); }   // its ember trail
       if (b.life > 1.2 || b.travel > b.maxTravel) { b.active = false; markMiss(b.shot); continue; }
     }
-    const speed = b.vel.length() || 1, len = Math.min(b.travel, game.slow > 0 ? 0.9 : 0.55);
+    const H = b.silver ? null : shotHues(b.core), n = H ? H.length : 1, speed = b.vel.length() || 1, len = Math.min(b.travel, (game.slow > 0 ? 0.9 : 0.55) * (H ? 1.5 + 0.25 * (n - 1) : 1));
     if (len < 0.01) continue;
-    V4.copy(b.vel).divideScalar(speed); Q1.setFromUnitVectors(ZAX, V4);
-    V3.copy(V4).multiplyScalar(-len / 2).add(b.pos);
-    S3.set(b.emp ? 0.02 : 0.012, b.emp ? 0.02 : 0.012, len); M4.compose(V3, Q1, S3);
-    bulletMesh.setMatrixAt(k, M4); bulletMesh.setColorAt(k, b.emp ? EMPC : b.silver ? SILC : b.rapid ? RAPC : TRACER); k++;
+    V4.copy(b.vel).divideScalar(speed); Q1.setFromUnitVectors(ZAX, V4); const w = (b.emp ? 0.02 : 0.012) * (H ? 1.7 : 1), run = H ? Math.min(6, comboN()) : 0;
+    for (let i = 0; i < n && k < MAX_STREAKS; i++) {      // its colours, one after another (and the yellow swells while you're on a run)
+      const q = H && H[i], W = w * (q && q.id === 'chain' ? 1 + 0.18 * run : 1); V3.copy(V4).multiplyScalar(-len * (i + 0.5) / n).add(b.pos); S3.set(W, W, len / n); M4.compose(V3, Q1, S3);
+      bulletMesh.setMatrixAt(k, M4); bulletMesh.setColorAt(k, q ? q.c : b.emp ? EMPC : b.silver ? SILC : b.rapid ? RAPC : TRACER); k++;
+    }
   }
   z2Silver = false; bulletMesh.count = k; bulletMesh.instanceMatrix.needsUpdate = true;
   if (bulletMesh.instanceColor) bulletMesh.instanceColor.needsUpdate = true;
@@ -2951,8 +2952,8 @@ function announce(text, sub = '', color = PAL.cream, dur = 1.8, up = 0) {   // a
   let sw = 0, ss = 0; if (sub) { ss = fitFont(c, sub, 700, 44, 860); sw = c.measureText(sub).width; }
   const bw = clamp(Math.max(tw, sw) + 130, 360, 1000), bh = sub ? 270 : 210, by = (308 - bh) / 2;
   intertitle(c, 512 - bw / 2, by, bw, bh, { alpha: 0.82, seed: text.length * 7 + 3 });
-  c.font = fd(ts); pressText(c, text, 512, sub ? by + 100 : 154, color, 'rgba(156,42,42,0.8)', 4);
-  if (sub) { c.font = ft(ss); c.fillStyle = 'rgba(244,234,210,0.92)'; c.fillText(sub, 512, by + 200); }
+  c.font = fd(ts); pressText(c, text, 512, sub ? by + 100 : 154, wordInk(color, true), 'rgba(92,26,18,0.9)', 4);
+  if (sub) { c.font = ft(ss); c.fillStyle = WORD.brownLit; c.fillText(sub, 512, by + 200); }
   ann.tex.needsUpdate = true; ann.mesh.visible = true; annT = 0; annDur = dur; annSnap = true; annUp = up;
 }
 function showTitle(text, sub, color, pos) {
@@ -2961,8 +2962,8 @@ function showTitle(text, sub, color, pos) {
   const ss = fitFont(c, sub, 700, 36, 900), sw = c.measureText(sub).width;
   const bw = clamp(Math.max(tw, sw) + 110, 400, 1010);
   intertitle(c, 512 - bw / 2, 4, bw, 166, { alpha: 0.82, seed: 21, inset: 9 });
-  c.font = fd(ts); pressText(c, text, 512, 64, color, 'rgba(156,42,42,0.8)', 3);
-  c.font = ft(ss); c.fillStyle = 'rgba(244,234,210,0.92)'; c.fillText(sub, 512, 132);
+  c.font = fd(ts); pressText(c, text, 512, 64, wordInk(color, true), 'rgba(92,26,18,0.9)', 3);
+  c.font = ft(ss); c.fillStyle = WORD.brownLit; c.fillText(sub, 512, 132);
   title.tex.needsUpdate = true; title.mesh.position.copy(pos); title.mesh.lookAt(head.pos); title.mesh.visible = true;
 }
 function drawResults(ready) {      // LAST CALL: your tab for the night
@@ -2994,6 +2995,16 @@ function drawResults(ready) {      // LAST CALL: your tab for the night
   }
   panel.tex.needsUpdate = true;
 }
+// ---- what colour words are. A colour means a reward: green, royal blue, orange, yellow, purple. Everything else that pops up is red or brown, and a SKILL SHOT is sky blue.
+const SKYBLUE = '#4fb6ff', CHAINED = '#ffd91f', WORD = { red: '#d5301f', brown: '#8c4212', redLit: '#f2634e', brownLit: '#d6a26b', own: null }, WORD_LUM = {};
+function wordInk(col, lit) {           // lit: it's on a dark card
+  if (!WORD.own) WORD.own = new Set([SKYBLUE, CHAINED, ...HUES.flatMap(h => [h.col, h.lt, h.say, h.lit])]); if (WORD.own.has(col)) return col;
+  const red = col === PAL.ox || col === PAL.oxLight || col === PAL.ember || (!lit && col === PAL.whiskey); return lit ? (red ? WORD.redLit : WORD.brownLit) : red ? WORD.red : WORD.brown;
+}
+const wordDark = col => { if (!(col in WORD_LUM)) { const q = new THREE.Color(col); WORD_LUM[col] = q.r * 0.2126 + q.g * 0.7152 + q.b * 0.0722 < 0.3; } return WORD_LUM[col]; };
+function wordArt(c, text, x, y, col, lw) {      // a dark ink gets a cream edge inside the black one, so you can read it against the night
+  if (wordDark(col)) { outlinedText(c, text, x, y, col, PAL.ink, lw * 1.75); outlinedText(c, text, x, y, col, '#fbeecb', lw * 0.72); } else outlinedText(c, text, x, y, col, PAL.ink, lw);
+}
 const popups = [];
 for (let i = 0; i < 12; i++) { const p = canvasPlane(0.44, 0.165, 512, 192, 1005); p.mesh.visible = false; scene.add(p.mesh); popups.push(Object.assign(p, { t: 0, dur: 1, scale: 1 })); }
 let popIdx = 0;
@@ -3002,7 +3013,7 @@ function popup(text, pos, color, scale = 1) {     // stamped wood-type words in 
   c.clearRect(0, 0, 512, 192); c.textAlign = 'center'; c.textBaseline = 'middle';
   const sz = fitFont(c, text, 900, 104, 470);
   c.fillStyle = 'rgba(20,15,11,0.55)'; c.fillText(text, 256 + 5, 100 + 5);
-  outlinedText(c, text, 256, 96, color, PAL.ink, Math.max(8, sz * 0.13)); p.tex.needsUpdate = true;
+  wordArt(c, text, 256, 96, wordInk(color), Math.max(8, sz * 0.13)); p.tex.needsUpdate = true;
   p.mesh.position.copy(pos); p.mesh.visible = true; p.t = 0; p.dur = 0.95; p.scale = scale;
 }
 const dmgPops = [], dmgQ = new Map(), DMG_J = new THREE.Vector3(); let dmgIdx = 0;
@@ -3017,10 +3028,10 @@ function flushDmg() {
   for (const [m, q] of dmgQ) {
     const p = dmgPops[dmgIdx++ % dmgPops.length], c = p.ctx;
     const txt = q.v >= 10 ? String(Math.round(q.v)) : String(Math.round(q.v * 10) / 10);
-    const col = q.tint ? q.tint : q.rust ? '#d3a8f2' : q.armour ? PAL.silver : q.emp ? PAL.whiskey : q.head ? PAL.oxLight : PAL.cream;
+    const col = q.tint ? q.tint : q.rust ? HUE.rust.say : q.head || q.emp ? WORD.red : WORD.brown;
     c.clearRect(0, 0, 192, 96); c.textAlign = 'center'; c.textBaseline = 'middle';
     const sz = fitFont(c, txt, 900, q.rust ? 56 : q.head || q.emp || q.rk > 2 ? 82 : 66, 180);
-    outlinedText(c, txt, 96, 50, col, PAL.ink, Math.max(6, sz * 0.15)); p.tex.needsUpdate = true;
+    wordArt(c, txt, 96, 50, col, Math.max(6, sz * 0.15)); p.tex.needsUpdate = true;
     p.o.copy(q.pos).add(DMG_J.set(rand(-0.16, 0.16), 0.1, rand(-0.16, 0.16))); p.out.set(0, 0, 0); p.mesh.position.copy(p.o);
     p.mesh.visible = true; p.t = 0; p.big = q.rk > 4 ? 1.7 : q.rk > 3 ? 1.45 : q.head || q.emp ? 1.25 : 1;
     const b = m.bar; if (opts.bars && b && b.k > 0.1 && b.wide) {      // it's got a bar over its head: off to one side of that, this side then the other
@@ -5279,6 +5290,7 @@ function coalBurst(m) {            // a coal hound goes up like a stove
   for (const o of monsters) if (o !== m && !o.dead && o.capB.distanceTo(c) < 1.6) damageMonster(o, 2, o.capB, V1.subVectors(o.capB, c), { impulse: 1.5 });
   if (Math.hypot(head.pos.x - c.x, head.pos.z - c.z) < 1.3) hurtPlayer({ def: { hit: 0.5 } });
 }
+const chaining = o => !!(o.core || o.from) && qon(o.core || o.from, 'chain');      // it was a yellow attack that did it (or the rust off one)
 const notReal = m => m.def.ai === 'note' || m.def.ai === 'shadow';      // Scratch's notes and his shadows: no credit for those
 function rewardHit(m, o, dealt) {  // a headshot fills a bit of your cigar
   const s = o.shot; if (!s || !(dealt > 0)) return; s.hit = true;
@@ -5310,9 +5322,9 @@ function killMonster(m, dirFlat, o, at) {
   if (m.dv) { if (m.rig.meta && m.rig.meta.fall && (m.rig.cur === m.rig.actions.fall && m.rig.cur.time > 0.6 || m.rig.cur === m.rig.actions.dazed)) { m.downKill = 1.16; m.dieT = -0.95; m.fell = true; } hellFinale(m); }
   if (m.def.boss) bossDown(m); if (m.elite) ironDown(m);
   const shatter = m.frozen > 0, t = game.time;
-  game.combo = t - game.lastKillT < 2.5 ? game.combo + 1 : 1; game.lastKillT = t; game.bestCombo = Math.max(game.bestCombo, game.combo);
+  game.combo = t - game.lastKillT < 2.5 ? game.combo + 1 : 1; game.lastKillT = t; const link = chaining(o) && !notReal(m) ? game.combo : 0; game.bestCombo = Math.max(game.bestCombo, game.combo);
   game.kills++; if (o.head) game.headshots++; if (o.thrown) game.throwKills++;
-  if (game.state === 'wave' && isSkillShot(m, o)) skillShot(m, o.shot);
+  if (game.state === 'wave' && isSkillShot(m, o)) skillShot(m, o.shot, link);
   const pts = Math.round(m.def.score * (o.head ? 1.5 : 1) * (o.thrown ? 2 : 1) * (1 + Math.min(20, game.combo - 1) * 0.1));
   game.score += pts;
   game.recentKills = game.recentKills.filter(k => t - k < 0.7); game.recentKills.push(t);
@@ -5325,21 +5337,17 @@ function killMonster(m, dirFlat, o, at) {
     igniteMonster(m, at);
     sfx.kill(m.headPos, o.head); sfx.ignite(m.capB);
   }
-  if (o.gold) return;      // the gold shot shows one popup for all its kills
-  PV.copy(m.headPos); PV.y += 0.25;
-  if (o.thrown) { popup('GUN FU!', PV, PAL.whiskey, 1.3); sfx.gong(); }
+  const fell = game.lastFell || (game.lastFell = new THREE.Vector3()); if (o.gold) { fell.copy(m.capB); return; }      // the gold shot shows one popup for all its kills
+  PV.copy(m.headPos); PV.y += 0.25; if (o.thrown) sfx.gong();
+  if (link > 1) chainCall(m, link);
+  else if (o.thrown) popup('GUN FU!', PV, PAL.whiskey, 1.3);
   else if (shatter) popup('SHATTER!', PV, PAL.haint, 1.1);
   else if (m.inAir) popup('PLUCKED!', PV, PAL.whiskey, 1.25);
-  else if (multi === 2) popup('DOUBLE!', PV, PAL.ember, 1.15);
-  else if (multi === 3) popup('TRIPLE!', PV, PAL.oxLight, 1.25);
-  else if (multi >= 4) popup('MASSACRE!', PV, PAL.oxLight, 1.35);
   else if (o.head) popup(o.belly ? 'RIGHT IN THE BELLY!' : 'HEADSHOT', PV, PAL.oxLight, 1.0);
-  else popup('+' + pts, PV, PAL.cream, 0.8);
+  else popup('+' + pts, PV, PAL.cream, 0.8); fell.copy(m.capB);
   // the narrator calls the best thing about the kill (each line has its own odds and cool-off, so he doesn't natter)
-  if (o.thrown) say('gun-fu');
-  else if (multi >= 4) say('massacre');
-  else if (multi === 3) say('triple');
-  else if (multi === 2) say('double');
+  if (link > 1 && link < 5) { /* he's called it */ }
+  else if (o.thrown) say('gun-fu');
   else if (game.combo >= 10 && game.combo % 10 === 0 && say('cooking')) { /* said */ }
   else if (shatter) say('shatter');
   else if (o.head && !o.belly) say('headshot');
@@ -5435,7 +5443,7 @@ function fire(h, g, t, rapid) {
   const quick = combat && !!h.aimFoe && t - h.aimFoe.aimFirst <= CFG.quickScope;     // only in the first 0.3 s of your sights ever being on this foe
   const core = emp ? 'emp' : rapid ? 'rapid' : 'bullet', mult = CORE[core].dmg, d = g.def, shot = { hit: false, head: false, emp, quick, rapid: !!rapid, live: combat, t, left: d.pellets, landed: false };
   g.muzzle.getWorldPosition(MZ);
-  aimAssist(MZ, h.dir, V1, stat.cone(rapid, core)); const leg = AIMED.leg, on = AIMED.foe; if (!rapid) h.burst = on || t - (h.foeT ?? -9) < 0.4; if (on) { h.foeT = t; h.burst = true; } const foe = on || h.burst, sup = SUP.on && !foe && !!segHitSupplies(MZ, V4.copy(V1).multiplyScalar(18).add(MZ));
+  aimAssist(MZ, h.dir, V1, stat.cone(rapid)); const leg = AIMED.leg, on = AIMED.foe; if (!rapid) h.burst = on || t - (h.foeT ?? -9) < 0.4; if (on) { h.foeT = t; h.burst = true; } const foe = on || h.burst, sup = SUP.on && !foe && !!segHitSupplies(MZ, V4.copy(V1).multiplyScalar(18).add(MZ));
   for (let i = 0; i < d.pellets; i++) {
     V2.copy(V1);
     if (d.spread > 0) { V2.x += (Math.random() - 0.5) * 2 * d.spread; V2.y += (Math.random() - 0.5) * 2 * d.spread; V2.z += (Math.random() - 0.5) * 2 * d.spread; V2.normalize(); }
@@ -5472,11 +5480,11 @@ function fireGold(origin, dir, shot) {     // hitscan: kills everything along th
   propsAlong(goldO, goldEnd, goldDir);
   goldBeam(goldO, goldEnd); sfx.gold(goldO);
   game.goldKills += n;
-  if (n > 0) { goldFirst.y += 0.35; popup(n > 1 ? `SILVER x${n}!` : 'SILVER!', goldFirst, PAL.silver, 1.35); say(n >= 3 ? 'massacre' : 'silver'); }
+  if (n > 0) { goldFirst.y += 0.35; popup(n > 1 ? `SILVER x${n}!` : 'SILVER!', goldFirst, PAL.silver, 1.35); say('silver'); }
 
 }
 function findThrowTarget(pos, vel, range) {     // monsters in a fight, targets in relax mode (both have capB + dead)
-  let bestM = null, bestDot = Math.cos(Math.min(1.2, 0.45 * (1 + q2('toss', 'crit') * TIER2.cone)));
+  let bestM = null, bestDot = Math.cos(Math.min(1.2, 0.45 * (1 + q2all('crit') * TIER2.cone)));
   V3.set(vel.x, 0, vel.z); if (V3.lengthSq() < 1e-6) return null; V3.normalize();
   for (const m of (game.mode === 'relax' ? targets : monsters)) {
     if (m.dead || m.thin) continue;
@@ -5503,7 +5511,7 @@ function updateThrown(dt) {
         V4.copy(g.vel).normalize().lerp(V3, 1 - Math.exp(-7 * dt)).normalize();
         g.vel.copy(V4).multiplyScalar(sp); g.vel.y -= 2 * dt;
       } else g.vel.y -= 2.5 * dt;                                             // thrown flat and hard: it carries
-      pos.addScaledVector(g.vel, dt);
+      pos.addScaledVector(g.vel, dt); tossTrail(pos);
       g.mesh.rotateOnAxis(g.spinAxis, g.spin * dt);
       if (game.mode === 'relax') {
         const th = segHitTargets(g.prev, pos, 0.07);
@@ -6253,9 +6261,9 @@ function isSkillShot(m, o) {        // sights on it -> hit it within 0.3 s -> no
   if (!o.shot || !o.shot.live || o.thrown || m.aimFirst == null || m.firstHitT == null) return false;
   return m.firstHitT - m.aimFirst <= CFG.quickScope && now() - m.aimFirst <= CFG.skillKill && game.lastMissT < m.firstHitT;
 }
-function skillShot(m, shot) {
+function skillShot(m, shot, link = 0) {      // (link: there's a DOUBLE! or a TRIPLE! coming up over him too, so it goes above that)
   game.skills = (game.skills || 0) + 1; game.score += 150; smokeShot('skill');
-  popup('SKILL SHOT', overHead(m, 0.5), '#4fb6ff', 1.875); sfx.skillShot(m.headPos);   // big and blue
+  popup('SKILL SHOT', overHead(m, link > 1 ? 0.62 + 0.30 * clamp(m.headPos.distanceTo(head.pos) / 2.2, 0.8, 2.2) : 0.5), SKYBLUE, 1.875); sfx.skillShot(m.headPos);   // big and blue
   say('skill-shot', { delay: 0.2 });
 }
 
@@ -8282,7 +8290,7 @@ function enterHaven(hv) {
   announce(L.name, L.sub, L.color, 3.2, 0.10); sfx.solace(); hvSay(H, 'hello', { delay: 1.7 }); H.g.updateMatrixWorld(true);
 }
 function patchGood(P) {              // the patch itself, squares of cloth propped up on the counter
-  const g = new THREE.Group(), s = 0.052, geo = new THREE.BoxGeometry(s * 0.985, s * 0.985, 0.006), mat = new THREE.MeshLambertMaterial({ map: TILE_TEX[patchKey(P)], emissive: 0x2a2018 }), tilt = new THREE.Group(); for (const [x, y] of P.cells) { const m = new THREE.Mesh(geo, mat); m.position.set((x - (P.w - 1) / 2) * s, (P.h - 0.5 - y) * s, 0); tilt.add(m); } tilt.rotation.x = -0.42; tilt.position.set(0, 0.002, 0.012); g.add(tilt); return g;
+  const g = new THREE.Group(), s = 0.052, geo = new THREE.BoxGeometry(s * 0.985, s * 0.985, 0.006), mat = new THREE.MeshLambertMaterial({ map: backedTex(patchKey(P)), emissive: 0x2a2018 }), tilt = new THREE.Group(); for (const [x, y] of P.cells) { const m = new THREE.Mesh(geo, mat); m.position.set((x - (P.w - 1) / 2) * s, (P.h - 0.5 - y) * s, 0); tilt.add(m); } tilt.rotation.x = -0.42; tilt.position.set(0, 0.002, 0.012); g.add(tilt); return g;
 }
 function havenPick(ch, it) {
   const H = ch.H; if (!ch.items.includes(it)) return; if (it.type === 'leave') { leaveHaven(ch); return; }
@@ -8294,7 +8302,7 @@ function havenPaid(ch, it, at, lo, r) {
   const H = ch.H; game.nickels -= it.price; it.left--; for (const h of handList) haptic(h, 0.5, 60); sfx.register(); H.mood = 1; H.pose = 'thanks'; H.poseT = 1.5;
   if (it.type === 'bowl') { const got = heal(HAVEN.hearts), T = pourTea(HAVEN.hearts - got, true); if (got > 0) popup('+' + heartsText(got), lo, PAL.sage, 0.62); if (T > 0.05) popup(`+${heartsText(Math.max(0.25, T))} OF TEA`, got > 0 ? V4.copy(lo).setY(lo.y - 0.11) : lo, PAL.whiskey, got > 0 ? 0.5 : 0.62); sfx.heal(); hvSay(H, 'food', { cool: 3 }); if (it.left <= 0) it.fly = 0.001; }
   else {
-    const x = it.x, C = it.type === 'boon' ? HUE[it.p.hue] : CATS[it.cat]; if (r) { sfx.boon(); announce(`${HUE[r.hue].name} ${coreSays(r.core, r.P)}`, `ON ${CORE[r.core].name}`, HUE[r.hue].lt, 1.6, 0.16); } else { game.tech[x.id] = 1; announce(x.name, x.lines[1], C.color, 1.9, 0.16); sfx.boon(); }
+    const x = it.x, C = it.type === 'boon' ? HUE[it.p.hue] : CATS[it.cat]; if (r) { sfx.boon(); announce(`${HUE[r.hue].name} ${coreSays(r.core, r.P)}`, r.P.tier === 2 ? 'ON EVERY ATTACK' : `ON ${CORE[r.core].name}`, HUE[r.hue].lit, 1.6, 0.16); } else { game.tech[x.id] = 1; announce(x.name, x.lines[1], C.color, 1.9, 0.16); sfx.boon(); }
     deckClamp(); it.fly = 0.001; hvSay(H, 'buy', { delay: 0.5, cool: 3 }); const col = new THREE.Color(C.hex); for (let i = 0; i < 26; i++) sparkFx.emit(at.x + rand(-0.07, 0.07), at.y - 0.12 + rand(0, 0.12), at.z + rand(-0.07, 0.07), rand(-0.7, 0.7), rand(0.4, 1.7), rand(-0.7, 0.7), col.r, col.g, col.b, 0.020, rand(0.3, 0.7), 2, 1.5);
   }
 }
@@ -8900,12 +8908,13 @@ const Z2WAVES = [null,       // like: which of zone one's waves it's as hard as 
 ];
 const Z2FRESH = { like: 0, count: 1, rate: 1, hp: 1, hit: 1 };                 // ?zone2: you walk in with nothing
 const Z2LATE = { like: 5, count: 1.3, rate: 1.15, hp: 1, hit: 1 };         // the real thing: thirteen waves and a devil behind you, and a night's worth of cards in your hand
+const Z2HARD = { fewer: 0.7, hp: 1.5 };                                       // against the crossroads: this many of them, and this much health
 const Z2CAP = { gamecock: 2, packrat: 1, haint: 4 };
 const lastWave = () => (ZONE2 ? 0 : LAST_WAVE) + Z2WAVES.length - 1;       // the end of the night: all the crossroads' waves, then all of these
 function z2Config(n) {
   const w = Z2WAVES[clamp(z2n(n), 1, Z2WAVES.length - 1)], L = ZONE2 ? Z2FRESH : Z2LATE, k = w.like + L.like, song = game.song, burst = k >= 5 ? 0.12 : 0;
-  return { boss: null, dirs: [0, 1, 2, 3], msg: w.msg, intro: w.intro ? [w.intro] : null, mix: w.mix, count: Math.round(w.count * L.count * (song === 'slowdrag' ? 0.8 : 1)), interval: (1 + burst) / Math.min(w.rate * L.rate, ROAD.rate),
-    speed: ROAD.speed * (song === 'fast' ? 1.15 : 1), hpMult: L.hp * (song === 'slowdrag' ? 1.3 : 1), hit: L.hit, burst, maxAlive: Math.min(12, 4 + k) };
+  return { boss: null, dirs: [0, 1, 2, 3], msg: w.msg, intro: w.intro ? [w.intro] : null, mix: w.mix, count: Math.round(w.count * L.count * (song === 'slowdrag' ? 0.8 : 1)), interval: (1 + burst) / Math.min(w.rate * L.rate, ROAD.rate) / Z2HARD.fewer,
+    speed: ROAD.speed * (song === 'fast' ? 1.15 : 1), hpMult: L.hp * Z2HARD.hp * (song === 'slowdrag' ? 1.3 : 1), hit: L.hit, burst, maxAlive: Math.round(Math.min(ROAD.cap, 4 + k) * Z2HARD.fewer) };
 }
 {
   EYE_COL.haint = [0.66, 0.9, 1]; EYE_MATS.haint = new THREE.MeshBasicMaterial({ color: 0xc8f4ff }); Object.assign(MTYPES, Z2FOES);
@@ -9732,20 +9741,20 @@ const PATCH = {                        // what each colour is to begin with, and
   sizes: [0.55, 0.26, 0.12, 0.05, 0.02],        // how often a patch is one square, two, three, four, five
   help: 0.5,                           // how often one of the three is a sweet tea or a smoke time one
 };
-const TIER2 = {                        // what one tier 2 square does
+const TIER2 = {                        // what one tier 2 square does, to every attack you've got, whichever block it's on
   rounds: 2,                           // yellow: more rounds in every gun
-  cone: 0.5,                           // green: that attack's aim cone, this much bigger
+  cone: 0.5,                           // green: every attack's aim cone, this much bigger
   reload: 0.5,                         // orange: the next gun gets to you this much quicker
   emp: 1,                              // purple: another empowered bullet after the first: one square and the second is too, two and the third is
-  slow: 0.10, slowT: 1, slowTop: 0.7,  // blue: whoever that attack hits goes this much slower, for so many seconds after. Not in armour, and not a boss
+  slow: 0.10, slowT: 1, slowTop: 0.7,  // blue: whoever you hit goes this much slower, for so many seconds after. Not in armour, and not a boss
 };
 const SIZES = ['', 'COMMON', 'UNCOMMON', 'RARE', 'EPIC', 'LEGENDARY'];
 const HUES = [
-  { id: 'crit',    name: 'CRIT',    full: 'CRIT BULLET',     col: '#5c8a3c', lt: '#cbe2a8', ink: '#335320', hex: 0x94d45c, a: 'CRIT CHANCE',    b: 'CRIT DAMAGE',      t: 'WIDER CONE',     mk: ['clover', 'star', 'cone'] },
-  { id: 'pierce',  name: 'PIERCE',  full: 'PIERCING BULLET', col: '#4a80b4', lt: '#b4d6ec', ink: '#1d4468', hex: 0x6fb2ec, a: 'PIERCE ARMOUR',  b: 'PIERCE HEALTH',    t: 'SLOW THEM DOWN', mk: ['shield', 'heart', 'slow'] },
-  { id: 'grenade', name: 'GRENADE', full: 'GRENADE BULLET',  col: '#d8742a', lt: '#f9c795', ink: '#8a3f0c', hex: 0xff8a2c, a: 'GRENADE DAMAGE', b: 'GRENADE COOLDOWN', t: 'FASTER RELOAD',  mk: ['bomb', 'watch', 'reload'] },
-  { id: 'chain',   name: 'CHAIN',   full: 'CHAIN BULLET',    col: '#dcae34', lt: '#fdf0b8', ink: '#7d5a0a', hex: 0xffd24a, a: 'CHAIN DAMAGE',   b: 'LONGER CHAIN',     t: 'MORE ROUNDS',    mk: ['links', 'chain3', 'rounds'] },
-  { id: 'rust',    name: 'RUST',    full: 'RUSTY BULLET',    col: '#7a4ba0', lt: '#dcc2f0', ink: '#45205f', hex: 0xb476f0, a: 'RUST DAMAGE',    b: 'LONGER RUST',      t: 'ALSO EMPOWERED', mk: ['drip', 'glass', 'emp'] },
+  { id: 'crit',    name: 'CRIT',    full: 'CRIT BULLET',     col: '#5c8a3c', lt: '#cbe2a8', ink: '#335320', say: '#5fe04a', lit: '#8fe874', hex: 0x94d45c, a: 'CRIT CHANCE',    b: 'CRIT DAMAGE',      t: 'WIDER CONE',     mk: ['clover', 'star', 'cone'] },
+  { id: 'pierce',  name: 'PIERCE',  full: 'PIERCING BULLET', col: '#3157d6', lt: '#a9bcff', ink: '#152a78', say: '#4169e1', lit: '#6a8cff', hex: 0x4169e1, a: 'PIERCE ARMOUR',  b: 'PIERCE HEALTH',    t: 'SLOW THEM DOWN', mk: ['shield', 'heart', 'slow'] },
+  { id: 'grenade', name: 'GRENADE', full: 'GRENADE BULLET',  col: '#d8742a', lt: '#f9c795', ink: '#8a3f0c', say: '#ff8a2c', lit: '#ffa04e', hex: 0xff8a2c, a: 'GRENADE DAMAGE', b: 'GRENADE COOLDOWN', t: 'FASTER RELOAD',  mk: ['bomb', 'watch', 'reload'] },
+  { id: 'chain',   name: 'CHAIN',   full: 'CHAIN BULLET',    col: '#dcae34', lt: '#fdf0b8', ink: '#7d5a0a', say: '#ffd91f', lit: '#ffe04a', hex: 0xffd24a, a: 'CHAIN DAMAGE',   b: 'LONGER CHAIN',     t: 'MORE ROUNDS',    mk: ['links', 'chain3', 'rounds'] },
+  { id: 'rust',    name: 'RUST',    full: 'RUSTY BULLET',    col: '#7a4ba0', lt: '#dcc2f0', ink: '#45205f', say: '#a452f2', lit: '#c08bff', hex: 0xb476f0, a: 'RUST DAMAGE',    b: 'LONGER RUST',      t: 'ALSO EMPOWERED', mk: ['drip', 'glass', 'emp'] },
 ];
 const HUE = Object.fromEntries(HUES.map(h => [h.id, h]));
 const pct = v => `${Math.round(v * 100)}%`, secs = v => `${Math.round(v * 10) / 10} SEC`;
@@ -9767,8 +9776,8 @@ function patchSays(P) {                // what this patch adds, for a card: a li
   if (k === 'chainb')   return { top: 'COMBOS KEEP GROWING FOR', num: `+${n * p.chain.b} KILLS`, low: `PAST THE FIRST ${p.chain.top}` };
   if (k === 'rusta')    return { top: 'HITS EAT AWAY', num: '+' + pct(n * p.rust.a), low: `ON TOP OF ${pct(p.rust.k)} OVER ${p.rust.T} SECONDS` };
   if (k === 'rustb')    return { top: 'RUST KEEPS EATING FOR', num: `+${secs(n * p.rust.b)}`, low: `AFTER THE FIRST ${p.rust.T} SECONDS` };
-  if (k === 'critt')    return { top: 'AIM HELP ON THIS ATTACK', num: '+' + pct(n * T.cone), low: 'A BIGGER CONE' };
-  if (k === 'piercet')  return { top: 'WHOEVER THIS HITS IS', num: pct(has.slow(n)), low: 'SLOWER (NOT IN ARMOUR)' };
+  if (k === 'critt')    return { top: 'AIM HELP ON EVERY ATTACK', num: '+' + pct(n * T.cone), low: 'A BIGGER CONE' };
+  if (k === 'piercet')  return { top: 'WHOEVER YOU HIT IS', num: pct(has.slow(n)), low: 'SLOWER (NOT IN ARMOUR)' };
   if (k === 'grenadet') return { top: 'THE NEXT GUN GETS TO YOU', num: '+' + pct(n * T.reload), low: 'FASTER' };
   if (k === 'chaint')   return { top: 'EVERY GUN HOLDS', num: `+${n * T.rounds}`, low: 'ROUNDS' };
   return { top: 'AFTER THE FIRST BULLET', num: `+${n * T.emp}`, low: n > 1 ? 'MORE ARE EMPOWERED' : 'MORE IS EMPOWERED' };
@@ -9778,7 +9787,7 @@ function hueShort(id, s) {             // the whole of what an attack has of a c
   if (id === 'grenade') return `${pct(has.boomX(s.a))} EVERY ${secs(has.boomT(s.b))}`; if (id === 'chain') return `+${pct(has.chainK(s.a))} A KILL, UP TO ${has.chainTop(s.b)}`; return `${pct(has.rustK(s.a) * has.rustT(s.b) / PATCH.rust.T)} OVER ${secs(has.rustT(s.b))}`;
 }
 const t2Short = (id, n) => id === 'crit' ? `CONE +${pct(n * TIER2.cone)}` : id === 'pierce' ? `${pct(has.slow(n))} SLOWER` : id === 'grenade' ? `RELOAD +${pct(n * TIER2.reload)}` : id === 'chain' ? `+${n * TIER2.rounds} ROUNDS` : `+${n * TIER2.emp} EMPOWERED`;
-const coreSays = (core, P) => P.tier === 2 ? t2Short(P.hue, q2(core, P.hue)) : hueShort(P.hue, qs(core, P.hue));
+const coreSays = (core, P) => P.tier === 2 ? t2Short(P.hue, q2all(P.hue)) : hueShort(P.hue, qs(core, P.hue));
 
 // ---- the blocks, and what's sewn on them. at: what's on each square (a pile of patch numbers, oldest first). t2: which squares are tier 2
 const byCore = f => Object.fromEntries(CORES.map(c => [c.id, f(c)]));
@@ -9788,19 +9797,24 @@ const qon = (core, hue) => !!(game.quilt && game.quilt.sum[core][hue]);         
 const q2 = (core, hue) => (game.quilt && game.quilt.sum2[core][hue]) || 0, q2all = hue => game.quilt ? CORES.reduce((t, c) => t + q2(c.id, hue), 0) : 0;
 const quiltFull = core => game.quilt.at[core].every(v => v.length), quiltN = core => game.quilt.at[core].filter(v => v.length).length;
 const t2Open = core => { const o = []; game.quilt.t2[core].forEach((v, k) => { if (v && !game.quilt.at[core][k].length) o.push(k); }); return o; };      // tier 2 squares with nothing on them
+const other = s => s === 'a' ? 'b' : 'a';
+function sidesAt(core, k) {            // how much of each side there is on a square. One of each and it's whole
+  const Q = game.quilt, n = { a: 0, b: 0 }; for (const id of Q.at[core][k]) { const p = Q.p[id]; if (p.tier === 2) continue; n[p.side]++; if (p.full.includes(k)) n[other(p.side)]++; } return n;
+}
 function addUp() {
   const Q = game.quilt; for (const c of CORES) { Q.sum[c.id] = {}; Q.sum2[c.id] = {}; }
-  for (const id in Q.p) { const p = Q.p[id]; if (p.tier === 2) Q.sum2[p.core][p.hue] = (Q.sum2[p.core][p.hue] || 0) + p.cells.length; else { const s = Q.sum[p.core][p.hue] || (Q.sum[p.core][p.hue] = { a: 0, b: 0 }); s[p.side] += p.cells.length; } } Q.rev++;
+  for (const id in Q.p) { const p = Q.p[id]; if (p.tier === 2) Q.sum2[p.core][p.hue] = (Q.sum2[p.core][p.hue] || 0) + p.cells.length; else { const s = Q.sum[p.core][p.hue] || (Q.sum[p.core][p.hue] = { a: 0, b: 0 }); s[p.side] += p.cells.length; s[other(p.side)] += p.full.length; } } Q.rev++;
 }
 function unpick(id) { const Q = game.quilt, p = Q.p[id]; if (!p) return null; for (const [x, y] of p.cells) { const k = y * 3 + x; Q.at[p.core][k] = Q.at[p.core][k].filter(v => v !== +id); } delete Q.p[id]; return p; }
-function wouldDo(core, P, cells) {     // what sewing it there comes to. off: the patches given up; opens: squares of theirs left over, tier 2 from now on; lost: tier 2 squares it covers; both: squares it shares with its own colour
+function wouldDo(core, P, cells) {     // what sewing it there comes to. off: the patches given up; opens: squares of theirs left over, tier 2 from now on; lost: tier 2 squares it covers, which give it both sides; both: squares it shares with its own colour; whole: squares that'll have both sides
   const Q = game.quilt, mine = new Set(cells.map(([x, y]) => y * 3 + x)), T = P.tier === 2, off = new Set(), lost = []; let both = 0;
   for (const k of mine) { const pile = Q.at[core][k], top = pile.length ? Q.p[pile[0]] : null; if (top && top.hue === P.hue && (top.tier === 2) === T) both++; else for (const id of pile) off.add(id); if (!T && Q.t2[core][k]) lost.push(k); }
   const opens = new Set(); for (const id of off) for (const [x, y] of Q.p[id].cells) { const k = y * 3 + x; if (!mine.has(k) && Q.at[core][k].every(v => off.has(v))) opens.add(k); }
-  return { off: [...off], opens: [...opens], lost, both, ok: !T || [...mine].every(k => Q.t2[core][k]) };
+  const whole = T ? [] : [...mine].filter(k => lost.includes(k) || (Q.at[core][k].length && !Q.at[core][k].some(id => off.has(id)) && sidesAt(core, k)[other(P.side)] > 0));
+  return { off: [...off], opens: [...opens], lost, both, whole, ok: !T || [...mine].every(k => Q.t2[core][k]) };
 }
 function sewOn(core, P, cells) {       // returns its number and what it did
-  const Q = game.quilt, W = wouldDo(core, P, cells), off = W.off.map(unpick), id = Q.next++; Q.p[id] = { core, hue: P.hue, side: P.side, tier: P.tier || 1, cells: cells.map(c => c.slice()) };
+  const Q = game.quilt, W = wouldDo(core, P, cells), off = W.off.map(unpick), id = Q.next++; Q.p[id] = { core, hue: P.hue, side: P.side, tier: P.tier || 1, cells: cells.map(c => c.slice()), full: P.tier === 2 ? [] : W.lost.slice() };      // (full: where it went over a tier 2 square, and has both its sides)
   for (const k of W.opens) Q.t2[core][k] = true; for (const [x, y] of cells) { const k = y * 3 + x; if (P.tier !== 2) Q.t2[core][k] = false; Q.at[core][k].push(id); } addUp(); reGun(); return { id, core, hue: P.hue, P, ...W, off };
 }
 function reGun() {                     // the guns you've got already get their share of a tier 2 patch straight away
@@ -9823,7 +9837,7 @@ function spotsFor(P, core) {           // everywhere on a block it could go: eve
 }
 const fits = P => P.tier !== 2 || CORES.some(c => spotsFor(P, c.id).length);
 function bestSpot(P, core) {           // somewhere for it that gives up as little as it can (for starting part way through, and for the test player)
-  let best = null; for (const C of core && (P.tier !== 2 || spotsFor(P, core).length) ? [CORE[core]] : shuffle(CORES.slice())) for (const q of shuffle(spotsFor(P, C.id))) { q.cost = q.W.off.reduce((t, id) => t + game.quilt.p[id].cells.length, 0) + q.W.lost.length * 0.5; if (!best || q.cost < best.cost) best = q; } return best;
+  let best = null; for (const C of core && (P.tier !== 2 || spotsFor(P, core).length) ? [CORE[core]] : shuffle(CORES.slice())) for (const q of shuffle(spotsFor(P, C.id))) { q.cost = q.W.off.reduce((t, id) => t + game.quilt.p[id].cells.length, 0) - q.W.lost.length * 0.25; if (!best || q.cost < best.cost) best = q; } return best;
 }
 
 // ---- what they make of a hit
@@ -9838,20 +9852,20 @@ function patchHit(m, dmg, o) {         // o.q: what went into it. B is the attac
   if (qon(c, 'chain')) { const s = qs(c, 'chain'); q.chain = has.chainK(s.a) * Math.min(has.chainTop(s.b), comboN()); q.add += q.chain; }
   if (qon(c, 'crit')) { const s = qs(c, 'crit'); if (Math.random() < has.critP(s.a)) { q.crit = true; q.add += has.critX(s.b) - 1; } }
   if (!wasted && boomReady(c)) { const s = qs(c, 'grenade'); q.boom = true; q.add += has.boomX(s.a) - 1; game.quilt.ready[c] = game.time + has.boomT(s.b); }
-  const sl = q2(c, 'pierce'); if (sl && !m.def.boss && !(m.armorHP > 0) && !notReal(m)) { const was = m.mireT > 0; m.mire = has.slow(sl); m.mireT = TIER2.slowT; if (!was) mireFx(m, 12); }      // TIER 2 BLUE
+  const sl = q2all('pierce'); if (sl && !m.def.boss && !(m.armorHP > 0) && !notReal(m)) { const was = m.mireT > 0; m.mire = has.slow(sl); m.mireT = TIER2.slowT; if (!was) mireFx(m, 12); }      // TIER 2 BLUE
   return dmg + B * q.add;
 }
-function mireFx(m, n) { const c = m.capA, r = m.rad; for (let i = 0; i < n; i++) sparkFx.emit(c.x + rand(-r, r), c.y + rand(-0.15, 0.35), c.z + rand(-r, r), rand(-0.25, 0.25), rand(-0.9, -0.2), rand(-0.25, 0.25), 0.42, 0.70, 1, rand(0.014, 0.03), rand(0.25, 0.5), 2, 2); }
+function mireFx(m, n) { const c = m.capA, r = m.rad; for (let i = 0; i < n; i++) sparkFx.emit(c.x + rand(-r, r), c.y + rand(-0.15, 0.35), c.z + rand(-r, r), rand(-0.25, 0.25), rand(-0.9, -0.2), rand(-0.25, 0.25), 0.28, 0.44, 1, rand(0.014, 0.03), rand(0.25, 0.5), 2, 2); }
 function patchFx(m, o, p, dir) {       // what you see and hear of it
   const q = o.q; if (!q) return;
-  if (q.boom) { quiltRing(p, 0xffa040, 0.05, 1.5, 0.34); quiltRing(p, 0xffd9a0, 0.03, 0.9, 0.24); for (let i = 0; i < 46; i++) sparkFx.emit(p.x, p.y, p.z, rand(-5, 5), rand(-1, 6), rand(-5, 5), 1, rand(0.42, 0.7), 0.10, rand(0.022, 0.055), rand(0.3, 0.75), 5, 1.8); for (let i = 0; i < 12; i++) smokeFx.emit(p.x, p.y, p.z, rand(-0.8, 0.8), rand(0, 1.1), rand(-0.8, 0.8), 0.36, 0.28, 0.22, rand(0.10, 0.2), rand(0.5, 1.0), -0.2, 1.4); sfx.patchBoom(p); for (const h of handList) haptic(h, 0.9, 90); }
-  if (q.crit) { for (let i = 0; i < 16; i++) { const a = i / 16 * 6.283; sparkFx.emit(p.x, p.y, p.z, Math.cos(a) * 2.6, Math.sin(a) * 2.6, rand(-0.6, 0.6), 0.55, 1, 0.32, 0.030, 0.30, 0, 3); } sfx.patchCrit(p); }
+  q.at = p; if (q.boom) { blast(p); sfx.patchBoom(p); for (const h of handList) haptic(h, 0.9, 90); }
+  if (q.crit) { firework(p); sfx.patchCrit(p); }
   if (!q.boom) { if (q.thru || q.flesh) sfx.patchPierce(p); if (q.chain > 0) sfx.patchChain(p); }      // (the big one drowns these two out)
 }
-function pierceFx(p, dir) { const l = Math.hypot(dir.x, dir.y, dir.z) || 1; for (let i = 0; i < 12; i++) { const k = rand(3, 9) / l; sparkFx.emit(p.x, p.y, p.z, dir.x * k + rand(-0.4, 0.4), dir.y * k + rand(-0.4, 0.4), dir.z * k + rand(-0.4, 0.4), 0.45, 0.76, 1, rand(0.014, 0.03), rand(0.15, 0.35), 0, 2); } }
+function pierceFx(p, dir) { const l = Math.hypot(dir.x, dir.y, dir.z) || 1; for (let i = 0; i < 12; i++) { const k = rand(3, 9) / l; sparkFx.emit(p.x, p.y, p.z, dir.x * k + rand(-0.4, 0.4), dir.y * k + rand(-0.4, 0.4), dir.z * k + rand(-0.4, 0.4), 0.28, 0.44, 1, rand(0.014, 0.03), rand(0.15, 0.35), 0, 2); } }
 // PURPLE: part of the hit again, eaten away over a couple of seconds. Every hit leaves its own, so they run together. (a: what it does to armour a second, h: to what's inside)
 function rustOn(m, o) {
-  if (!o.core || m.dead || notReal(m) || !qon(o.core, 'rust')) return; const s = qs(o.core, 'rust'), k = has.rustK(s.a) / PATCH.rust.T, h = o.q.B * k, a = o.thrown ? stat.tossArmor() * (m.dv ? FIGHT.tossK : 1) * k : h, R = m.rot || (m.rot = { L: [], a: 0, h: 0, t: 0, n: 0 });
+  if (!o.core || m.dead || notReal(m) || !qon(o.core, 'rust')) return; const s = qs(o.core, 'rust'), k = has.rustK(s.a) / PATCH.rust.T, h = o.q.B * k, a = o.thrown ? stat.tossArmor() * (m.dv ? FIGHT.tossK : 1) * k : h, R = m.rot || (m.rot = { L: [], a: 0, h: 0, t: 0, n: 0, at: -9 }); R.core = o.core; { const big = R.at < 0; if (big || game.time - R.at > 0.22) { R.at = game.time; sawBite(o.q.at || m.capB, big); } }
   if (R.L.length > 90) { const e = R.L.shift(); R.h += e.h * e.t; } R.L.push({ a, h, t: has.rustT(s.b), past: !!o.head && !m.elite });
 }
 const ROT_D = new THREE.Vector3(), ROT_P = new THREE.Vector3();
@@ -9859,15 +9873,75 @@ function rustTick(m, dt) {
   const R = m.rot, c = m.capB, iron = m.dv ? !!m.dv.armor : m.armorHP > 0; for (const e of R.L) { const d = Math.min(dt, e.t); e.t -= d; if (iron && !e.past) R.a += e.a * d; else R.h += e.h * d; } R.L = R.L.filter(e => e.t > 1e-6); R.t += dt;
   const on = Math.min(1, R.L.length / 6); if ((R.n += dt * (10 + 16 * on)) > 1) { R.n %= 1; const r = m.rad; sparkFx.emit(c.x + rand(-r, r), c.y + rand(-0.35, 0.25), c.z + rand(-r, r), rand(-0.1, 0.1), rand(-0.6, -0.1), rand(-0.1, 0.1), 0.72, 0.36, 1, rand(0.018, 0.034), rand(0.35, 0.6), 1.2, 1); }
   const end = !R.L.length; if (R.t < PATCH.rust.tick && !end) return; if (!m.root.visible) return; R.t = Math.max(0, R.t - PATCH.rust.tick); const a = R.a, h = R.h; R.a = R.h = 0; if (end) m.rot = null; sfx.patchRust(c); ROT_D.subVectors(c, head.pos).setY(0); if (ROT_D.lengthSq() > 1e-6) ROT_D.normalize(); ROT_P.copy(c).addScaledVector(ROT_D, -m.rad);
-  if (a > 0) damageMonster(m, a, ROT_P, ROT_D, { rust: true }); if (h > 0 && !m.dead) damageMonster(m, h, ROT_P, ROT_D, { rust: true, past: true });
+  if (a > 0) damageMonster(m, a, ROT_P, ROT_D, { rust: true, from: R.core }); if (h > 0 && !m.dead) damageMonster(m, h, ROT_P, ROT_D, { rust: true, past: true, from: R.core });
 }
 const quiltRings = Array.from({ length: 10 }, () => { const m = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false })); m.visible = false; m.renderOrder = 26; m.frustumCulled = false; scene.add(m); return { m, t: 1, T: 1, a: 0, b: 1 }; }); let quiltRingI = 0;
 function quiltRing(p, hex, a, b, T) { const r = quiltRings[quiltRingI++ % quiltRings.length]; r.m.position.copy(p); r.m.lookAt(head.pos); r.m.material.color.setHex(hex); r.m.visible = true; r.t = 0; r.T = T; r.a = a; r.b = b; }
 function legWatch() { if (legMarks.some(q => q.coal.visible) && !monsters.some(m => m.spots && !m.dead)) hideSpots({}); }      // (the run's over, or he's gone: nothing's left hanging in the air)
 function updateQuiltRings(dt) { legWatch(); for (const r of quiltRings) if (r.m.visible) { r.t += dt; const k = r.t / r.T; if (k >= 1) { r.m.visible = false; continue; } r.m.scale.setScalar(Math.max(0.001, lerp(r.a, r.b, easeOutCubic(k)))); r.m.material.opacity = 0.9 * (1 - k); } }
+// ---- SHOWING IT OFF. Bullets are the colours of what's sewn on the attack they came from, and when one of those pays off you see it: a green firework for a crit, an
+// orange blast for the grenade, a purple saw biting in for the rust, and lightning from the last one you dropped to this one when you're chaining
+const SHOT = Object.fromEntries([['crit', 0x38ff3c], ['pierce', 0x2a4cff], ['grenade', 0xff7612], ['chain', 0xffe21c], ['rust', 0xac40ff]].map(([k, x]) => [k, { c: new THREE.Color(x), r: (x >> 16) / 255, g: (x >> 8 & 255) / 255, b: (x & 255) / 255 }]));
+const shotOf = {}; function shotHues(core) {      // the colours on an attack, or nothing
+  const Q = game.quilt; if (!Q || !core) return null; const S = shotOf[core] || (shotOf[core] = { Q: null, rev: -1, L: null }); if (S.Q !== Q || S.rev !== Q.rev) { S.Q = Q; S.rev = Q.rev; const L = HUES.filter(h => qon(core, h.id)).map(h => Object.assign(SHOT[h.id], { id: h.id })); S.L = L.length ? L : null; } return S.L;
+}
+const popPaint = (add, f) => { const S = 256, cv = document.createElement('canvas'); cv.width = cv.height = S; const c = cv.getContext('2d'); c.translate(128, 128); c.lineCap = c.lineJoin = 'round'; f(c, rng(add ? 41 : 17)); const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t; };
+const spiky = (c, n, a, b, turn, R) => { c.beginPath(); for (let i = 0; i < n * 2; i++) { const q = turn + i / n * Math.PI, r = (i % 2 ? b : a) * (R ? 0.84 + R() * 0.3 : 1); c[i ? 'lineTo' : 'moveTo'](Math.cos(q) * r, Math.sin(q) * r); } c.closePath(); };
+const POP_ART = {
+  fire: () => popPaint(true, c => {      // a firework: long streaks with a bright head on each, and a short ring inside
+    for (const [n, a, b, w, col, tip] of [[18, 34, 112, 6, '#27d32c', '#d9ffd0'], [12, 16, 62, 5, '#12a31c', '#a6ff9a']]) for (let i = 0; i < n; i++) { const q = (i + (n === 12 ? 0.5 : 0)) / n * Math.PI * 2, X = Math.cos(q), Y = Math.sin(q), g = c.createLinearGradient(X * a, Y * a, X * b, Y * b); g.addColorStop(0, col + '00'); g.addColorStop(1, col); c.strokeStyle = g; c.lineWidth = w; c.beginPath(); c.moveTo(X * a, Y * a); c.lineTo(X * b, Y * b); c.stroke(); c.fillStyle = tip; c.beginPath(); c.arc(X * b, Y * b, w * 1.0, 0, 7); c.fill(); }
+    const g = c.createRadialGradient(0, 0, 0, 0, 0, 34); g.addColorStop(0, '#eaffdf'); g.addColorStop(0.35, '#4cf04a'); g.addColorStop(1, '#4cf04a00'); c.fillStyle = g; c.fillRect(-40, -40, 80, 80);
+  }),
+  boom: () => popPaint(false, (c, R) => {      // a funny-paper blast
+    spiky(c, 13, 118, 72, 0.1, R); c.fillStyle = '#e2510c'; c.strokeStyle = '#1b1008'; c.lineWidth = 9; c.stroke(); c.fill(); spiky(c, 12, 90, 54, 0.35, R); c.fillStyle = '#ff8a1e'; c.fill(); spiky(c, 11, 62, 36, 0.2, R); c.fillStyle = '#ffc93c'; c.fill(); spiky(c, 9, 34, 20, 0.5, R); c.fillStyle = '#fff4cf'; c.fill();
+  }),
+  saw: () => popPaint(false, c => {      // a saw blade
+    c.beginPath(); for (let i = 0; i < 16; i++) { const q = i / 16 * Math.PI * 2, e = (i + 0.86) / 16 * Math.PI * 2; c[i ? 'lineTo' : 'moveTo'](Math.cos(q) * 82, Math.sin(q) * 82); c.lineTo(Math.cos(e) * 116, Math.sin(e) * 116); } c.closePath(); c.fillStyle = '#9136e8'; c.strokeStyle = '#1b0a2c'; c.lineWidth = 8; c.stroke(); c.fill();
+    c.globalCompositeOperation = 'destination-out'; c.beginPath(); c.arc(0, 0, 54, 0, 7); c.fill(); c.globalCompositeOperation = 'source-over'; c.lineWidth = 7; c.strokeStyle = '#1b0a2c'; c.beginPath(); c.arc(0, 0, 55, 0, 7); c.stroke(); c.lineWidth = 6; c.strokeStyle = '#d9a8ff'; c.beginPath(); c.arc(0, 0, 70, 0, 7); c.stroke();
+  }),
+};
+const popGeo = new THREE.PlaneGeometry(1, 1), POPS = { fire: [], boom: [], saw: [], more: [] }, popQ = new THREE.Quaternion(), popV = new THREE.Vector3();
+for (const [k, n] of [['fire', 5], ['boom', 3], ['saw', 5]]) { const map = POP_ART[k](); for (let i = 0; i < n; i++) { const m = new THREE.Mesh(popGeo, new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, depthTest: false, fog: false, side: THREE.DoubleSide, blending: k === 'fire' ? THREE.AdditiveBlending : THREE.NormalBlending })); m.visible = false; m.frustumCulled = false; m.renderOrder = k === 'fire' ? 25 : 24; scene.add(m); POPS[k].push({ m, t: 1, T: 1, s: 1, turn: 0, spin: 0 }); } POPS[k].i = 0; }
+function pop3(k, p, s, T, spin = 0, out = 0.16) {      // one of those, where it landed, a touch nearer you than he is
+  const L = POPS[k], q = L[L.i++ % L.length]; popV.subVectors(head.pos, p); const d = popV.length() || 1; q.m.position.copy(p).addScaledVector(popV, Math.min(out, d * 0.4) / d); Object.assign(q, { t: 0, T, s: s * clamp(d / 5, 0.72, 1.7), turn: rand(0, 6.28), spin }); q.m.visible = true; return q;
+}
+function firework(p) {
+  quiltRing(p, 0x7dff6a, 0.03, 0.34, 0.16); pop3('fire', p, 1.75, 0.58);
+  for (let i = 0; i < 34; i++) { const a = rand(0, 6.283), z = rand(-1, 1), r = Math.sqrt(1 - z * z), v = rand(2.6, 3.9), w = i % 4 === 0; sparkFx.emit(p.x, p.y, p.z, Math.cos(a) * r * v, z * v + 0.7, Math.sin(a) * r * v, w ? 0.85 : 0.22, 1, w ? 0.72 : 0.20, rand(0.034, 0.060), rand(0.50, 0.95), 3.2, 2.2); }
+  for (let i = 0; i < 4 && POPS.more.length < 24; i++) { const a = rand(0, 6.283); POPS.more.push({ t: rand(0.14, 0.34), x: p.x + Math.cos(a) * rand(0.25, 0.5), y: p.y + rand(-0.1, 0.5), z: p.z + Math.sin(a) * rand(0.25, 0.5) }); }      // and a few that go off late
+}
+function blast(p) {
+  pop3('boom', p, 1.05, 0.38, 0.5); quiltRing(p, 0xffa040, 0.05, 0.62, 0.24);
+  for (let i = 0; i < 46; i++) sparkFx.emit(p.x, p.y, p.z, rand(-5, 5), rand(-1, 6), rand(-5, 5), 1, rand(0.42, 0.7), 0.10, rand(0.030, 0.066), rand(0.3, 0.75), 5, 1.8); for (let i = 0; i < 14; i++) smokeFx.emit(p.x, p.y, p.z, rand(-0.9, 0.9), rand(0, 1.2), rand(-0.9, 0.9), 0.36, 0.28, 0.22, rand(0.10, 0.2), rand(0.5, 1.0), -0.2, 1.4);
+}
+function sawBite(p, big) { pop3('saw', p, big ? 0.72 : 0.38, big ? 0.48 : 0.26, big ? 15 : 20, 0.2); for (let i = 0, n = big ? 22 : 7; i < n; i++) { const a = rand(0, 6.283), v = rand(1.2, 3.4); sparkFx.emit(p.x, p.y, p.z, Math.cos(a) * v, Math.sin(a) * v + 0.5, rand(-0.9, 0.9), rand(0.55, 0.78), 0.22, 1, rand(0.026, 0.050), rand(0.3, 0.65), 6, 1.6); } }
+// lightning: a few jagged strips of it, re-drawn every few hundredths while they last
+const ARC_N = 15, arcs = Array.from({ length: 4 }, () => {
+  const g = new THREE.BufferGeometry(), n = ARC_N * 4, col = new Float32Array(n * 3), idx = []; g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage)); for (let i = 0; i < n; i++) col.set(i < ARC_N * 2 ? [1, 0.66, 0.02] : [1, 0.97, 0.62], i * 3);
+  for (const o of [0, ARC_N * 2]) for (let i = 0; i < ARC_N - 1; i++) { const a = o + i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(idx);
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })); m.visible = false; m.frustumCulled = false; m.renderOrder = 25; scene.add(m); return { m, t: 1, next: 0, a: new THREE.Vector3(), b: new THREE.Vector3() };
+}); let arcI = 0; const ARC_T = 0.36, arcA = new THREE.Vector3(), arcS = new THREE.Vector3(), arcU = new THREE.Vector3(), arcP = new THREE.Vector3();
+function arcDraw(q) {
+  const P = q.m.geometry.attributes.position, L = q.a.distanceTo(q.b), far = clamp(head.pos.distanceTo(arcA.lerpVectors(q.a, q.b, 0.5)) / 4, 0.7, 2.2); arcU.subVectors(q.b, q.a).normalize();
+  for (let i = 0; i < ARC_N; i++) { const k = i / (ARC_N - 1), e = Math.sin(k * Math.PI), j = Math.min(0.30, L * 0.10) * Math.min(1, e * 2.2); arcP.lerpVectors(q.a, q.b, k); arcP.y += e * Math.min(0.55, L * 0.12); arcP.x += rand(-j, j); arcP.y += rand(-j, j); arcP.z += rand(-j, j); arcA.subVectors(head.pos, arcP); arcS.crossVectors(arcU, arcA).normalize();
+    for (const [o, w] of [[0, 0.052], [ARC_N * 2, 0.015]]) { const W = w * far * (0.5 + 0.5 * e); P.setXYZ(o + i * 2, arcP.x + arcS.x * W, arcP.y + arcS.y * W, arcP.z + arcS.z * W); P.setXYZ(o + i * 2 + 1, arcP.x - arcS.x * W, arcP.y - arcS.y * W, arcP.z - arcS.z * W); } }
+  P.needsUpdate = true;
+}
+function lightning(a, b) { const q = arcs[arcI++ % arcs.length]; q.a.copy(a); q.b.copy(b); if (q.a.distanceToSquared(q.b) < 0.04) q.a.y += 1.6; q.t = 0; q.next = 0; q.m.visible = true; arcDraw(q); }
+const LINKS = ['', '', 'DOUBLE!', 'TRIPLE!', 'MASSACRE!'];
+function chainCall(m, n) {             // you dropped it with a yellow attack, and there was another just before it
+  const c = m.capB; lightning(game.lastFell, c); quiltRing(c, 0xffe34a, 0.04, 0.55 + 0.05 * Math.min(6, n), 0.22); for (let i = 0, k = 16 + 4 * Math.min(6, n); i < k; i++) { const a = rand(0, 6.283), v = rand(2, 4.6); sparkFx.emit(c.x, c.y, c.z, Math.cos(a) * v, rand(-0.6, 3.6), Math.sin(a) * v, 1, rand(0.78, 0.95), rand(0.10, 0.45), rand(0.028, 0.052), rand(0.2, 0.5), 3, 2.4); }
+  popup(LINKS[n] || `CHAIN x${n}`, PV, CHAINED, Math.min(1.9, 1.45 + 0.08 * n)); if (n < 5) say(n === 2 ? 'double' : n === 3 ? 'triple' : 'massacre');
+}
+function updatePops(dt) {
+  for (const k of ['fire', 'boom', 'saw']) for (const q of POPS[k]) { if (!q.m.visible) continue; q.t += dt; const e = q.t / q.T; if (e >= 1) { q.m.visible = false; continue; } q.turn += q.spin * dt; q.m.quaternion.copy(head.quat).multiply(popQ.setFromAxisAngle(ZAX, q.turn)); q.m.scale.setScalar(q.s * (k === 'fire' ? 0.18 + 0.82 * easeOutCubic(Math.min(1, e * 1.25)) : k === 'boom' ? 0.35 + 0.65 * easeOutBack(Math.min(1, e * 2.6)) : Math.max(0.1, easeOutBack(Math.min(1, e * 3.2))))); q.m.material.opacity = k === 'fire' ? Math.min(1, (1 - e) * 1.7) : Math.min(1, (1 - e) * 2.8); }
+  for (let i = POPS.more.length - 1; i >= 0; i--) { const q = POPS.more[i]; if ((q.t -= dt) > 0) continue; POPS.more.splice(i, 1); for (let j = 0; j < 7; j++) { const a = j / 7 * 6.283, v = rand(1.1, 1.7); sparkFx.emit(q.x, q.y, q.z, Math.cos(a) * v, Math.sin(a) * v, rand(-0.3, 0.3), 0.45, 1, 0.38, 0.040, rand(0.26, 0.45), 1, 3); } }
+  for (const q of arcs) if (q.m.visible) { q.t += dt; if (q.t >= ARC_T) { q.m.visible = false; continue; } if (q.t > q.next) { q.next = q.t + 0.045; arcDraw(q); } q.m.material.opacity = Math.min(1, (1 - q.t / ARC_T) * 1.8); }
+}
+function tossTrail(pos) { const L = shotHues('toss'); if (!L) return; for (let i = 0; i < 2; i++) { const q = L[(Math.random() * L.length) | 0]; sparkFx.emit(pos.x + rand(-0.05, 0.05), pos.y + rand(-0.05, 0.05), pos.z + rand(-0.05, 0.05), rand(-0.3, 0.3), rand(-0.1, 0.5), rand(-0.3, 0.3), q.r, q.g, q.b, rand(0.020, 0.036), rand(0.22, 0.42), 0.6, 2); } }
 // a whiff of orange at the muzzle when the next one's the big one
 function readyGlow(h, dt) { const g = h.gun; if (!g || game.state !== 'wave' || !game.quilt) return; const c = g.ammo <= 0 ? 'toss' : g.emp ? 'emp' : h.rapid ? 'rapid' : 'bullet'; if (!boomReady(c)) return; if (Math.random() < dt * 26) { g.muzzle.getWorldPosition(V4); sparkFx.emit(V4.x + rand(-0.012, 0.012), V4.y + rand(-0.012, 0.012), V4.z + rand(-0.012, 0.012), rand(-0.12, 0.12), rand(0.05, 0.35), rand(-0.12, 0.12), 1, rand(0.45, 0.65), 0.12, rand(0.007, 0.013), rand(0.2, 0.45), -0.6, 1.5); } }
-const dmgRank = (o, armour) => !o.q ? [0, null] : o.q.boom ? [5, '#ff9a3c'] : o.q.crit ? [4, '#9be85a'] : (armour && o.q.thru) || o.q.flesh ? [2, '#86c4ff'] : o.q.chain > 0 ? [1, '#ffe04a'] : [0, null];       // the colour of the number: whichever did the most for it
+const dmgRank = (o, armour) => !o.q ? [0, null] : o.q.boom ? [5, HUE.grenade.say] : o.q.crit ? [4, HUE.crit.say] : (armour && o.q.thru) || o.q.flesh ? [2, HUE.pierce.say] : o.q.chain > 0 ? [1, HUE.chain.say] : [0, null];       // the colour of the number: whichever did the most for it
 
 // ---- cloth
 function hueMark(c, id, x, y, r, col, back = 'rgba(0,0,0,0.55)') {      // a mark for each side of each colour, and for what it is in tier 2. (back: what shows through a hole in one)
@@ -9903,11 +9977,31 @@ function badge(c, h, mark, x, y, r, t2, n) {      // the mark in its roundel. n:
   c.save(); c.beginPath(); c.arc(x, y, r, 0, 7); c.fillStyle = t2 ? '#0f0a0d' : h.ink; c.globalAlpha = 0.95; c.fill(); c.globalAlpha = 1; c.lineWidth = r * 0.085; c.strokeStyle = t2 ? GOLD_ : h.lt; c.stroke(); hueMark(c, mark, x, y, r * 0.60, t2 ? '#ffe7a8' : '#fbf3dc', t2 ? '#0f0a0d' : h.ink);
   if (n > 1) { const q = r * 0.46, X = x + r * 0.80, Y = y + r * 0.72; c.beginPath(); c.arc(X, Y, q, 0, 7); c.fillStyle = '#f6ecd0'; c.fill(); c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = fd(q * 1.35); c.fillStyle = '#1b1410'; c.fillText('x' + n, X, Y + q * 0.06); } c.restore();
 }
-const BARE = {}, TILE = {}, TILE_TEX = {};      // the plain cloth, a square of it with its mark on, and that for a surface. Keys: crit, crit2 / crita, critb, critt
-for (const h of HUES) { BARE[h.id] = clothBare(h); BARE[h.id + 2] = clothBare(h, true); ['a', 'b', 't'].forEach((s, i) => { const cv = document.createElement('canvas'); cv.width = cv.height = 128; const c = cv.getContext('2d'); c.drawImage(BARE[h.id + (i > 1 ? 2 : '')], 0, 0); badge(c, h, h.mk[i], 64, 64, 41, i > 1); TILE[h.id + s] = cv; const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; TILE_TEX[h.id + s] = t; }); }
+const BARE = {}, HALF = {}, TILE = {}, TILE_TEX = {}, FLAG = {}, BACKED = {};      // the plain cloth; half a square of it, top left or bottom right; that with its mark on, for a card, and for a surface; a square to fly as a flag. Keys: crit, crit2 / crita, critb, critt, critab
+const halfWay = (c, x, y, s, side, g = 0) => { c.beginPath(); if (side === 'a') { c.moveTo(x + g, y + g); c.lineTo(x + s - g * 2.4, y + g); c.lineTo(x + g, y + s - g * 2.4); } else { c.moveTo(x + s - g, y + s - g); c.lineTo(x + g * 2.4, y + s - g); c.lineTo(x + s - g, y + g * 2.4); } c.closePath(); };
+const HALF_AT = { a: 0.315, b: 0.685 }, HALF_R = 0.235;      // where its mark goes, and how big
+function wholeHem(c, x, y, s) { c.save(); c.strokeStyle = '#fff3cf'; c.lineWidth = Math.max(1.5, s * 0.052); roundRect(c, x + s * 0.045, y + s * 0.045, s * 0.91, s * 0.91, s * 0.05); c.stroke(); c.restore(); }
+{ const tile = f => { const cv = document.createElement('canvas'); cv.width = cv.height = 128; f(cv.getContext('2d')); return cv; }, tex = cv => { const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
+  for (const h of HUES) {
+    BARE[h.id] = clothBare(h); BARE[h.id + 2] = clothBare(h, true);
+    for (const s of ['a', 'b']) {
+      HALF[h.id + s] = tile(c => { c.save(); halfWay(c, 0, 0, 128, s); c.clip(); c.drawImage(BARE[h.id], 0, 0); c.restore(); c.strokeStyle = 'rgba(20,12,8,0.75)'; c.lineWidth = 5; c.beginPath(); c.moveTo(128, 0); c.lineTo(0, 128); c.stroke(); c.strokeStyle = 'rgba(252,244,222,0.95)'; c.lineWidth = 3.6; c.setLineDash([9, 7]); c.lineCap = 'round'; const q = s === 'a' ? -8 : 8; c.beginPath(); c.moveTo(118 + q, 10 + q); c.lineTo(10 + q, 118 + q); c.stroke(); });
+      TILE[h.id + s] = tile(c => { c.drawImage(HALF[h.id + s], 0, 0); badge(c, h, h.mk[s === 'a' ? 0 : 1], 128 * HALF_AT[s], 128 * HALF_AT[s], 128 * HALF_R); });
+      FLAG[h.id + s] = tile(c => { c.drawImage(BARE[h.id], 0, 0); badge(c, h, h.mk[s === 'a' ? 0 : 1], 64, 64, 41); });
+    }
+    TILE[h.id + 't'] = FLAG[h.id + 't'] = tile(c => { c.drawImage(BARE[h.id + 2], 0, 0); badge(c, h, h.mk[2], 64, 64, 41, true); });
+    TILE[h.id + 'ab'] = tile(c => { c.drawImage(BARE[h.id], 0, 0); wholeHem(c, 0, 0, 128); ['a', 'b'].forEach((s, i) => badge(c, h, h.mk[i], 128 * HALF_AT[s], 128 * HALF_AT[s], 128 * HALF_R)); });
+    for (const s of ['a', 'b', 't', 'ab']) TILE_TEX[h.id + s] = tex(TILE[h.id + s]);
+  }
+}
+const backedTex = k => BACKED[k] || (BACKED[k] = (() => { const cv = document.createElement('canvas'); cv.width = cv.height = 128; const c = cv.getContext('2d'); c.fillStyle = '#cdb98f'; c.fillRect(0, 0, 128, 128); c.fillStyle = 'rgba(90,60,30,0.10)'; for (let i = 0; i < 128; i += 5) { c.fillRect(0, i, 128, 2); c.fillRect(i, 0, 2, 128); } c.drawImage(TILE[k], 0, 0); const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; })());      // on plain calico, for the one on the merchant's counter
 function drawCloth(c, x0, y0, s, P, T) {      // a patch: no seam between its own squares, and a running stitch round the edge. T: what cloth
-  const cells = P.cells, has = (x, y) => cells.some(q => q[0] === x && q[1] === y), g = s * 0.03, u = 128 / s, i = s * 0.085, t2 = P.tier === 2;
+  const cells = P.cells, has = (x, y) => cells.some(q => q[0] === x && q[1] === y), g = s * 0.03, u = 128 / s;
   for (const [x, y] of cells) { const L = has(x - 1, y) ? 0 : g, R = has(x + 1, y) ? 0 : g, U = has(x, y - 1) ? 0 : g, D = has(x, y + 1) ? 0 : g; c.drawImage(T, L * u, U * u, (s - L - R) * u, (s - U - D) * u, x0 + x * s + L, y0 + y * s + U, s - L - R + 0.5, s - U - D + 0.5); }
+  stitchRound(c, x0, y0, s, P);
+}
+function stitchRound(c, x0, y0, s, P) {
+  const cells = P.cells, has = (x, y) => cells.some(q => q[0] === x && q[1] === y), i = s * 0.085, t2 = P.tier === 2;
   c.save(); c.strokeStyle = t2 ? GOLD_ : 'rgba(252,244,222,0.95)'; c.lineWidth = Math.max(1.4, s * (t2 ? 0.042 : 0.03)); c.setLineDash([s * 0.075, s * 0.055]); c.lineCap = 'round';
   for (const [x, y] of cells) { const l = !has(x - 1, y), r = !has(x + 1, y), a = !has(x, y - 1), b = !has(x, y + 1), X = x0 + x * s, Y = y0 + y * s, x1 = X + (l ? i : 0), x2 = X + s - (r ? i : 0), y1 = Y + (a ? i : 0), y2 = Y + s - (b ? i : 0); c.beginPath(); if (a) { c.moveTo(x1, Y + i); c.lineTo(x2, Y + i); } if (b) { c.moveTo(x1, Y + s - i); c.lineTo(x2, Y + s - i); } if (l) { c.moveTo(X + i, y1); c.lineTo(X + i, y2); } if (r) { c.moveTo(X + s - i, y1); c.lineTo(X + s - i, y2); } c.stroke(); } c.restore();
 }
@@ -9916,17 +10010,17 @@ function drawNine(c, x0, y0, s, dark) { for (let y = 0; y < 3; y++) for (let x =
 function drawSlot(c, X, Y, s) {        // a tier 2 square with nothing on it: black velvet, a gold hem, and a II in the middle
   c.save(); roundRect(c, X + s * 0.05, Y + s * 0.05, s * 0.90, s * 0.90, s * 0.08); c.fillStyle = '#17101a'; c.fill(); c.strokeStyle = GOLD_; c.lineWidth = Math.max(1.5, s * 0.045); c.setLineDash([s * 0.10, s * 0.07]); c.stroke(); c.setLineDash([]); c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = fd(s * 0.42); c.fillStyle = 'rgba(227,176,74,0.85)'; c.fillText('II', X + s / 2, Y + s * 0.53); c.restore();
 }
-function drawQuilt(c, x0, y0, s, core) {      // a whole block: bare squares, tier 2 ones, the patches in the order you sewed them, and a mark for everything that's on each square
+function drawQuilt(c, x0, y0, s, core) {      // a whole block: bare squares, tier 2 ones, the patches, and a mark for everything that's on each square. A patch covers half a square, this corner or that; with both it's whole
   const Q = game.quilt; drawNine(c, x0, y0, s); for (let k = 0; k < 9; k++) if (Q.t2[core][k]) drawSlot(c, x0 + (k % 3) * s, y0 + ((k / 3) | 0) * s, s);
-  for (const id in Q.p) { const p = Q.p[id]; if (p.core === core) drawCloth(c, x0, y0, s, p, BARE[p.hue + (p.tier === 2 ? 2 : '')]); }
-  for (let k = 0; k < 9; k++) { const pile = Q.at[core][k]; if (!pile.length) continue; const P = pile.map(id => Q.p[id]), h = HUE[P[0].hue], t2 = P[0].tier === 2, X = x0 + (k % 3 + 0.5) * s, Y = y0 + (((k / 3) | 0) + 0.5) * s, a = P.filter(p => p.side === 'a').length, b = P.length - a;
-    if (t2) badge(c, h, h.mk[2], X, Y, s * 0.31, true, P.length); else if (a && b) { badge(c, h, h.mk[0], X - s * 0.17, Y - s * 0.17, s * 0.225, false, a); badge(c, h, h.mk[1], X + s * 0.17, Y + s * 0.17, s * 0.225, false, b); } else badge(c, h, h.mk[a ? 0 : 1], X, Y, s * 0.31, false, P.length); }
+  const on = []; for (let k = 0; k < 9; k++) { const pile = Q.at[core][k]; if (!pile.length) continue; const p = Q.p[pile[0]], q = { k, h: HUE[p.hue], t2: p.tier === 2, n: pile.length, X: x0 + (k % 3) * s, Y: y0 + ((k / 3) | 0) * s, ...sidesAt(core, k) }; on.push(q); if (q.t2) continue; const g = s * 0.02; c.drawImage(q.a && q.b ? BARE[q.h.id] : HALF[q.h.id + (q.a ? 'a' : 'b')], q.X + g, q.Y + g, s - g * 2, s - g * 2); }
+  for (const id in Q.p) { const p = Q.p[id]; if (p.core !== core) continue; if (p.tier === 2) drawCloth(c, x0, y0, s, p, BARE[p.hue + 2]); else stitchRound(c, x0, y0, s, p); }
+  for (const q of on) { const { h, X, Y } = q; if (q.t2) { badge(c, h, h.mk[2], X + s / 2, Y + s / 2, s * 0.31, true, q.n); continue; } if (q.a && q.b) wholeHem(c, X, Y, s); if (q.a) badge(c, h, h.mk[0], X + s * HALF_AT.a, Y + s * HALF_AT.a, s * HALF_R, false, q.a); if (q.b) badge(c, h, h.mk[1], X + s * HALF_AT.b, Y + s * HALF_AT.b, s * HALF_R, false, q.b); }
 }
 function drawMini(c, x0, y0, s, core) {      // a block no bigger than your thumbnail, for the card in your eye line: orange squares go dark while they're getting their breath back
   const Q = game.quilt; for (let y = 0; y < 3; y++) for (let x = 0; x < 3; x++) { const k = y * 3 + x, pile = Q.at[core][k], p = pile.length && Q.p[pile[0]], X = x0 + x * s, Y = y0 + y * s, t2 = Q.t2[core][k];
-    if (!p) { c.fillStyle = t2 ? '#1c1018' : 'rgba(244,234,210,0.13)'; c.fillRect(X + 1, Y + 1, s - 2, s - 2); if (t2) { c.strokeStyle = GOLD_; c.lineWidth = 2; c.strokeRect(X + 3, Y + 3, s - 6, s - 6); } continue; }
-    const on = t2 || p.hue !== 'grenade' || boomReady(core), h = HUE[p.hue], same = (a, b) => a >= 0 && b >= 0 && a < 3 && b < 3 && Q.at[core][b * 3 + a].includes(pile[pile.length - 1]); c.fillStyle = on ? h.col : '#4a2c16'; c.fillRect(X + (same(x - 1, y) ? 0 : 1), Y + (same(x, y - 1) ? 0 : 1), s - (same(x - 1, y) ? 0 : 1) - (same(x + 1, y) ? 0 : 1), s - (same(x, y - 1) ? 0 : 1) - (same(x, y + 1) ? 0 : 1));
-    if (t2) { c.strokeStyle = '#ffd978'; c.lineWidth = 2.5; c.strokeRect(X + 3, Y + 3, s - 6, s - 6); } c.fillStyle = on ? h.lt : '#8a5a34'; const dot = (a, b, r) => { c.beginPath(); c.arc(X + s * a, Y + s * b, s * r, 0, 7); c.fill(); }; if (pile.length > 1) { dot(0.32, 0.32, 0.15); dot(0.68, 0.68, 0.15); } else dot(0.5, 0.5, 0.17); }
+    if (t2) { c.fillStyle = p ? HUE[p.hue].col : '#1c1018'; c.fillRect(X + 1, Y + 1, s - 2, s - 2); c.strokeStyle = p ? '#ffd978' : GOLD_; c.lineWidth = p ? 2.5 : 2; c.strokeRect(X + 3, Y + 3, s - 6, s - 6); continue; }
+    c.fillStyle = 'rgba(244,234,210,0.13)'; c.fillRect(X + 1, Y + 1, s - 2, s - 2); if (!p) continue;
+    const n = sidesAt(core, k), h = HUE[p.hue], on = p.hue !== 'grenade' || boomReady(core); c.fillStyle = on ? h.col : '#4a2c16'; if (n.a && n.b) { c.fillRect(X + 1, Y + 1, s - 2, s - 2); c.strokeStyle = on ? h.lt : '#8a5a34'; c.lineWidth = 2; c.strokeRect(X + 3, Y + 3, s - 6, s - 6); } else { halfWay(c, X + 1, Y + 1, s - 2, n.a ? 'a' : 'b'); c.fill(); } }
 }
 
 // ---- sewing one on: the four blocks come up in front of you. Point at one, turn the patch how you want it, and pull the trigger
@@ -9948,7 +10042,7 @@ function drawBoard(B) {
   fitFont(c, C.name, 900, 50, W - 90); c.fillStyle = PAL.cream; c.fillText(C.name, W / 2, 50); fitFont(c, C.says, 400, 25, W - 80); c.fillStyle = PAL.whiskey; c.fillText(C.says, W / 2, 85);
   drawQuilt(c, BOARD.gx, BOARD.gy, BOARD.s, C.id);
   // what it all comes to
-  const L = HUES.filter(h => qon(C.id, h.id)).map(h => ({ h, txt: hueShort(h.id, qs(C.id, h.id)), m: h.mk[qs(C.id, h.id).a ? 0 : 1] })).concat(HUES.filter(h => q2(C.id, h.id)).map(h => ({ h, txt: t2Short(h.id, q2(C.id, h.id)), m: h.mk[2], t2: true })));
+  const L = HUES.filter(h => qon(C.id, h.id)).map(h => ({ h, txt: hueShort(h.id, qs(C.id, h.id)), m: h.mk[qs(C.id, h.id).a ? 0 : 1] })).concat(HUES.filter(h => q2(C.id, h.id)).map(h => ({ h, txt: t2Short(h.id, q2(C.id, h.id)) + ' · ALL', m: h.mk[2], t2: true })));
   if (!L.length) { c.font = ft(27); c.fillStyle = 'rgba(70,46,26,0.6)'; c.fillText('NOTHING SEWN ON IT YET', W / 2, 590); }
   else { const two = L.length > 4, n = two ? Math.ceil(L.length / 2) : L.length, z = Math.min(33, 168 / n - 7), cw = two ? (W - 76) / 2 : W - 110; L.forEach((q, i) => { const X = two ? 38 + (i % 2) * (cw + 4) : 62, Y = 596 + ((two ? (i / 2) | 0 : i) - (n - 1) / 2) * (z + 9); badge(c, q.h, q.m, X + z * 0.55, Y, z * 0.56, q.t2); c.textAlign = 'left'; fitFont(c, q.txt, 900, z, cw - z * 1.5); c.fillStyle = q.t2 ? '#5a3a08' : q.h.ink; c.fillText(q.txt, X + z * 1.35, Y + 1); }); c.textAlign = 'center'; }
   B.cp.tex.needsUpdate = true;
@@ -9958,10 +10052,12 @@ function drawStrip() {                 // what it'll do where you're pointing, a
   const S = sew, P = S.P, B = S.b >= 0 ? S.B[S.b] : null, W = B && S.W, key = B ? `${B.core}|${S.cells.join(';')}|${W ? 1 : 0}` : 'none'; if (key === S.key) return; S.key = key; const c = S.strip.ctx, X = 1178, h = HUE[P.hue]; c.clearRect(0, 0, X, 160); intertitle(c, 4, 4, X - 8, 152, { alpha: 0.9, seed: 31, inset: 10, r: 12 }); c.textAlign = 'center'; c.textBaseline = 'middle';
   const two = (a, b, ca, cb, hard) => { fitFont(c, a, 900, 46, X - 90); c.fillStyle = ca; c.fillText(a, X / 2, 54); fitFont(c, b, hard ? 900 : 400, 32, X - 90); c.fillStyle = cb; c.fillText(b, X / 2, 110); S.strip.tex.needsUpdate = true; };
   if (!B) { two(P.tier === 2 ? 'POINT AT SOME TIER 2 SQUARES' : 'POINT AT A QUILT', patchLine(P), PAL.cream, 'rgba(244,234,210,0.85)'); return; } if (!W) { two("IT DOESN'T FIT ON THIS ONE", 'TIER 2 GOES ON THE BLACK AND GOLD SQUARES', '#ff8a74', 'rgba(244,234,210,0.85)'); return; }
-  const Q = game.quilt, off = W.off.map(id => Q.p[id]), had = P.tier === 2 ? q2(B.core, P.hue) : qs(B.core, P.hue); let was = '', now_; if (P.tier === 2) { const gone = off.filter(p => p.hue === P.hue && p.tier === 2).reduce((t, p) => t + p.cells.length, 0); if (had) was = t2Short(P.hue, had); now_ = t2Short(P.hue, had - gone + P.n); } else { if (qon(B.core, P.hue)) was = hueShort(P.hue, had); now_ = hueShort(P.hue, { ...had, [P.side]: had[P.side] + P.n }); }
-  const a = `${CORE[B.core].name}:  ${P.tier === 2 ? '' : h.name + ' '}${was ? was + ' > ' : ''}${now_}`, names = [...new Set(off.map(p => patchName(p)))].join(' AND '), n = W.opens.filter(k => !Q.t2[B.core][k]).length, t = W.lost.length, sq = k => `${k} SQUARE${k > 1 ? 'S' : ''}`;
-  if (off.length) two(a, `GIVES UP ${names}${n ? `:  ${n} TIER 2 SQUARE${n > 1 ? 'S' : ''} OPEN UP` : t ? '' : ', ALL OF IT'}`, h.lt, n ? '#ffd978' : '#ff8a74', true); else if (t) two(a, `COVERS ${t} TIER 2 SQUARE${t > 1 ? 'S' : ''}: YOU'LL LOSE ${t > 1 ? 'THEM' : 'IT'}`, h.lt, '#ff8a74', true);
-  else if (W.both) two(a, `OVERLAP:  BOTH BUFFS ON ${sq(W.both)}`, h.lt, '#ffd978', true); else two(a, patchLine(P), h.lt, 'rgba(244,234,210,0.85)');
+  const Q = game.quilt, off = W.off.map(id => Q.p[id]), had = P.tier === 2 ? q2all(P.hue) : qs(B.core, P.hue); let was = '', now_; if (P.tier === 2) { const gone = off.filter(p => p.hue === P.hue && p.tier === 2).reduce((t, p) => t + p.cells.length, 0); if (had) was = t2Short(P.hue, had); now_ = t2Short(P.hue, had - gone + P.n); } else { if (qon(B.core, P.hue)) was = hueShort(P.hue, had); now_ = hueShort(P.hue, { [P.side]: had[P.side] + P.n, [other(P.side)]: had[other(P.side)] + W.lost.length }); }
+  const a = `${P.tier === 2 ? 'EVERY ATTACK' : CORE[B.core].name}:  ${P.tier === 2 ? '' : h.name + ' '}${was ? was + ' > ' : ''}${now_}`, names = [...new Set(off.map(p => patchName(p)))].join(' AND '), n = W.opens.filter(k => !Q.t2[B.core][k]).length, t = W.lost.length, sq = k => `${k} SQUARE${k > 1 ? 'S' : ''}`;
+  const w = W.whole.length, all = w ? `${sq(w)} COMPLETE` : '';
+  if (off.length) two(a, `GIVES UP ${names}${n ? `:  ${n} TIER 2 SQUARE${n > 1 ? 'S' : ''} OPEN UP` : t ? '' : ', ALL OF IT'}${w ? '  ·  ' + all : ''}`, h.lit, n || w ? '#ffd978' : '#ff8a74', true);
+  else if (w) two(a, t ? `BOTH BUFFS ON ${sq(w)}, AND USES UP ${t} OF TIER 2` : `${all}:  BOTH BUFFS`, h.lit, '#ffd978', true);
+  else if (W.both) two(a, `STACKED:  TWICE THE BUFF ON ${sq(W.both)}`, h.lit, '#ffd978', true); else two(a, patchLine(P), h.lit, 'rgba(244,234,210,0.85)');
 }
 const patchLine = P => { const I = patchSays(P); return `${I.top}: ${I.num} ${I.low}`; };
 function openSew(P, o = {}) {          // o: done(r), back(), near (the merchant's counter is in the way), hide: what to put out of sight meanwhile, arm: so many seconds before the trigger does anything
@@ -9972,7 +10068,7 @@ function openSew(P, o = {}) {          // o: done(r), back(), near (the merchant
   const r = head.rightFlat, low = y - (BOARD.h / 2 + 0.085) * k; S.strip.mesh.position.copy(O).addScaledVector(f, R).setY(low); S.strip.mesh.lookAt(O.x, y, O.z); S.strip.mesh.scale.setScalar(k); S.strip.mesh.visible = true; S.strip.mat.opacity = 1;
   S.btn.forEach((b, i) => { const on = i === 0 ? P.n > 1 : !!S.back, m = b.cp.mesh; m.visible = on; if (!on) return; m.position.copy(O).addScaledVector(f, R * 0.985).addScaledVector(r, (i ? 1 : -1) * 0.60 * k).setY(low); m.lookAt(O.x, y, O.z); m.scale.setScalar(k); b.cp.mat.opacity = 1; b.key = ''; drawBtn(b); selectables.push(m); });
   for (const m of S.ghost.userData.cells) { m.material.map = TILE_TEX[patchKey(P)]; m.material.opacity = 1; m.material.needsUpdate = true; } S.ghost.visible = false; for (const x of S.X) x.visible = false; if (S.ghost.parent) S.ghost.parent.remove(S.ghost);
-  const h = HUE[P.hue]; showTitle(P.tier === 2 ? 'TIER 2: WHERE DOES IT GO?' : 'WHERE DOES IT GO?', `${patchName(P)}  ·  ${P.n} SQUARE${P.n > 1 ? 'S' : ''}`, h.lt, PV.copy(O).addScaledVector(f, R + 0.02).setY(y + (BOARD.h / 2 + 0.135) * k)); title.mesh.scale.setScalar(k); drawStrip(); sfx.cardsIn();
+  const h = HUE[P.hue]; showTitle(P.tier === 2 ? 'TIER 2: WHERE DOES IT GO?' : 'WHERE DOES IT GO?', P.tier === 2 ? `${patchName(P)}  ·  IT WORKS ON EVERY ATTACK` : `${patchName(P)}  ·  ${P.n} HALF SQUARE${P.n > 1 ? 'S' : ''}`, h.lit, PV.copy(O).addScaledVector(f, R + 0.02).setY(y + (BOARD.h / 2 + 0.135) * k)); title.mesh.scale.setScalar(k); drawStrip(); sfx.cardsIn();
 }
 function closeSew() {
   const S = sew; if (!S.on) return; S.on = false; for (const B of S.B) B.cp.mesh.visible = false; for (const b of S.btn) b.cp.mesh.visible = false; S.strip.mesh.visible = false; S.ghost.visible = false; for (const x of S.X) x.visible = false; title.mesh.visible = false; title.mesh.scale.setScalar(1);
@@ -9989,8 +10085,9 @@ function sewAim(i, fx, fy) {           // which squares it'd take, with the midd
 }
 function sewLay() {
   const S = sew, P = S.P; S.cells = P.cells.map(([x, y]) => [x + S.ax, y + S.ay]); S.ghost.visible = true; const mid = cellAt(S.ax + P.w / 2 - 0.5, S.ay + P.h / 2 - 0.5, S.v); S.ghost.position.set(mid.x, mid.y, 0.03); const mx = mid.x, my = mid.y;
-  S.ghost.userData.cells.forEach((m, i) => { m.visible = i < S.cells.length; if (m.visible) { cellAt(S.cells[i][0], S.cells[i][1], m.position); m.position.x -= mx; m.position.y -= my; } });
-  const W = S.W = wouldDo(S.B[S.b].core, P, S.cells); S.X.forEach((m, k) => { const on = W.opens.includes(k); m.visible = on; if (on) { cellAt(k % 3, (k / 3) | 0, m.position); m.position.z = 0.006; } }); drawStrip();
+  const W = S.W = wouldDo(S.B[S.b].core, P, S.cells);
+  S.ghost.userData.cells.forEach((m, i) => { m.visible = i < S.cells.length; if (m.visible) { m.material.map = TILE_TEX[W.whole.includes(S.cells[i][1] * 3 + S.cells[i][0]) ? P.hue + 'ab' : patchKey(P)]; cellAt(S.cells[i][0], S.cells[i][1], m.position); m.position.x -= mx; m.position.y -= my; } });
+  S.X.forEach((m, k) => { const on = W.opens.includes(k); m.visible = on; if (on) { cellAt(k % 3, (k / 3) | 0, m.position); m.position.z = 0.006; } }); drawStrip();
 }
 function turnP() { const S = sew, t = turned(S.P); S.P.cells = t.cells; S.P.w = t.w; S.P.h = t.h; }
 function sewTurn() {
@@ -10059,7 +10156,7 @@ const ROAD = {
   once: 0.70, twice: 0.25,             // the odds of meeting a merchant once in a night, and twice
 };
 const nightK = () => clamp((game.wave - 1) / (LAST_WAVE - 2), 0, 1);      // how far on it is: 0 at nine o'clock, 1 by the last wave before midnight, and 1 from there on
-const nightGap = A => { const k = nightK(), g = i => A.from[i] * Math.pow(A.to[i] / A.from[i], k); return rand(g(0), g(1)); }, atOnce = A => Math.round(lerp(A.most[0], A.most[1], nightK()));
+const nightGap = A => { const k = nightK(), g = i => A.from[i] * Math.pow(A.to[i] / A.from[i], k); return rand(g(0), g(1)) / thin(); }, atOnce = A => Math.round(lerp(A.most[0], A.most[1], nightK()) * thin()); const thin = () => inHall() ? Z2HARD.fewer : 1;
 const halted = () => game.state === 'pick' || game.state === 'veil' || !!(game.road && game.road.owed > 0 && game.state === 'wave' && !game.boss);      // nothing out there's moving
 function roadStart(from) {
   game.road = { t: 0, first: false, drop: rand(...DROP.every), hex: rand(...HEX.first), hexes: 0, lastHex: '', iron: rand(...ROAD.first), owed: 0, gift: null, tellT: 0, hold: 0, relic: 0, boss: null, asked: { raw: from > 5, juke: from > 7, queen: from > 9 }, fought: from > 5, seen: 0, last: '', over: false, stateT: 0, after: null, stops: roadStops(from) };
@@ -10161,7 +10258,7 @@ const SUP_V = new THREE.Vector3(), SUP_H = { s: 0, quilt: false, D: null };
 const DOMES = {};
 function domeTex(card) {               // the cloth it comes down under: squares of what's in the crate, stitched together
   const key = card.type === 'boon' ? patchKey(card.p) : card.x.cat; if (DOMES[key]) return DOMES[key]; const S = 128, cv = document.createElement('canvas'); cv.width = cv.height = S; const c = cv.getContext('2d');
-  if (card.type === 'boon') c.drawImage(TILE[key], 0, 0); else { c.fillStyle = '#1d1510'; c.fillRect(0, 0, S, S); c.strokeStyle = 'rgba(227,170,62,0.30)'; c.lineWidth = 3; for (let i = -S; i < S * 2; i += 16) { c.beginPath(); c.moveTo(i, 0); c.lineTo(i + S, S); c.stroke(); } c.beginPath(); c.arc(64, 64, 43, 0, 7); c.fillStyle = '#e3aa3e'; c.fill(); drawIcon(c, card.x.cat, 64, 64, 62, '#241708', '#e3aa3e'); }
+  if (card.type === 'boon') c.drawImage(FLAG[key], 0, 0); else { c.fillStyle = '#1d1510'; c.fillRect(0, 0, S, S); c.strokeStyle = 'rgba(227,170,62,0.30)'; c.lineWidth = 3; for (let i = -S; i < S * 2; i += 16) { c.beginPath(); c.moveTo(i, 0); c.lineTo(i + S, S); c.stroke(); } c.beginPath(); c.arc(64, 64, 43, 0, 7); c.fillStyle = '#e3aa3e'; c.fill(); drawIcon(c, card.x.cat, 64, 64, 62, '#241708', '#e3aa3e'); }
   c.strokeStyle = card.type === 'boon' && card.p.tier !== 2 ? 'rgba(252,244,222,0.95)' : GOLD_; c.lineWidth = 5; c.setLineDash([13, 9]); c.strokeRect(9, 9, S - 18, S - 18); const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(10, 4); t.anisotropy = 4; return DOMES[key] = t;
 }
 const cardTint = card => card.type === 'boon' ? HUE[card.p.hue] : CATS[card.x.cat];
@@ -10211,7 +10308,7 @@ function billSays(P) {                 // three lines: which side of it, how muc
   const k = patchKey(P), n = P.n, p = PATCH, T = TIER2;
   return { crita: ['CHANCE', '+' + pct(n * p.crit.a), 'MORE CRITS'], critb: ['DAMAGE', '+' + pct(n * p.crit.b), 'ON EVERY CRIT'], piercea: ['ARMOUR', '+' + pct(n * p.pierce.a), 'DAMAGE TO ARMOUR'], pierceb: ['HEALTH', '+' + pct(n * p.pierce.b), 'DAMAGE TO HEALTH'],
     grenadea: ['DAMAGE', '+' + pct(n * p.grenade.a), 'ON THE BIG HIT'], grenadeb: ['COOLDOWN', `-${Math.round(n * p.grenade.b * 10) / 10} s`, 'TO THE NEXT BIG HIT'], chaina: ['DAMAGE', '+' + pct(n * p.chain.a), 'FOR EACH KILL'], chainb: ['LONGER', `+${n * p.chain.b}`, 'KILLS TO A COMBO'],
-    rusta: ['DAMAGE', '+' + pct(n * p.rust.a), 'EATEN AWAY'], rustb: ['LONGER', `+${Math.round(n * p.rust.b * 10) / 10} s`, 'OF RUST'], critt: ['THIS ATTACK', '+' + pct(n * T.cone), 'BIGGER AIM CONE'], piercet: ['WHOEVER YOU HIT', '-' + pct(has.slow(n)), 'SPEED, IF NOT IN ARMOUR'], grenadet: ['EVERY GUN', '+' + pct(n * T.reload), 'FASTER TO REACH YOU'],
+    rusta: ['DAMAGE', '+' + pct(n * p.rust.a), 'EATEN AWAY'], rustb: ['LONGER', `+${Math.round(n * p.rust.b * 10) / 10} s`, 'OF RUST'], critt: ['EVERY ATTACK', '+' + pct(n * T.cone), 'BIGGER AIM CONE'], piercet: ['WHOEVER YOU HIT', '-' + pct(has.slow(n)), 'SPEED, IF NOT IN ARMOUR'], grenadet: ['EVERY GUN', '+' + pct(n * T.reload), 'FASTER TO REACH YOU'],
     chaint: ['EVERY GUN', `+${n * T.rounds}`, 'ROUNDS'], rustt: ['EVERY GUN', `+${n * T.emp}`, `EMPOWERED BULLET${n * T.emp > 1 ? 'S' : ''}`] }[k];
 }
 function dress(D, card) { D.card = card; const T = domeTex(card), m = D.dome.material; m.map = m.emissiveMap = T; D.halo.material.color.set(cardTint(card).hex).lerp(SUP_W, 0.25); drawBill(D); }
@@ -10228,7 +10325,7 @@ function sendSupplies(o = {}) {
   sfx.plane(SUP_V.copy(L[1]).setY(13)); SUP.says = o.first || SUP.told++ < 2; if (SUP.says) drawSupSign('SHOOT THE ONE YOU WANT', o.first ? 'THE NIGHT STARTS WHEN YOU DO' : 'THE OTHER TWO BLOW AWAY'); return SUP;
 }
 function drawSupSign(a, b) {           // a board hung under the middle one, the first few times
-  const c = SUP.sign.ctx; c.clearRect(0, 0, 1024, 280); intertitle(c, 6, 6, 1012, 268, { alpha: 0.86, seed: 9, inset: 10 }); c.textAlign = 'center'; c.textBaseline = 'middle'; fitFont(c, a, 900, 104, 900); c.fillStyle = PAL.whiskey; c.fillText(a, 512, 112); fitFont(c, b, 700, 46, 880); c.fillStyle = PAL.cream; c.fillText(b, 512, 208); SUP.sign.tex.needsUpdate = true;
+  const c = SUP.sign.ctx; c.clearRect(0, 0, 1024, 280); intertitle(c, 6, 6, 1012, 268, { alpha: 0.86, seed: 9, inset: 10 }); c.textAlign = 'center'; c.textBaseline = 'middle'; fitFont(c, a, 900, 104, 900); c.fillStyle = WORD.redLit; c.fillText(a, 512, 112); fitFont(c, b, 700, 46, 880); c.fillStyle = WORD.brownLit; c.fillText(b, 512, 208); SUP.sign.tex.needsUpdate = true;
 }
 function placeSupSigns() {             // the bills, pinned to the ropes and turned to face you. Once it's down, the bill stands over the crate instead
   if (!SUP.sign) return; const show = game.state === 'wave' || game.state === 'intro', far = inHall() ? 9 : 8;
@@ -10250,7 +10347,7 @@ function segHitSupplies(a, b, extra = 0) {      // the first of them a bullet ge
   return got;
 }
 function pay(at, card) {               // that's you paid: the world runs down, and then it's yours to put somewhere (or it's three cards, if there's nothing said about what)
-  const R = game.road; if (!R || game.mode !== 'fight') return; R.owed++; R.gift = card || null; R.hold = ROAD.hold; popup(card ? (card.type === 'boon' ? patchName(card.p) : card.x.name) : 'SUPPLIES!', PV.copy(at), card ? cardTint(card).lt || cardTint(card).color : PAL.whiskey, 1.5); sfx.gong(); for (const h of handList) haptic(h, 0.8, 120);
+  const R = game.road; if (!R || game.mode !== 'fight') return; R.owed++; R.gift = card || null; R.hold = ROAD.hold; popup(card ? (card.type === 'boon' ? patchName(card.p) : card.x.name) : 'SUPPLIES!', PV.copy(at), card ? cardTint(card).say || cardTint(card).color : PAL.whiskey, 1.5); sfx.gong(); for (const h of handList) haptic(h, 0.8, 120);
 }
 function shotSupplies(at, dir, thrown, D) {
   if (!supUp()) return; if (!D || !dropUp(D)) { D = null; for (const q of SUP.set) if (dropUp(q) && (!D || q.c.distanceTo(at) < D.c.distanceTo(at))) D = q; } if (!D) return;
@@ -10485,7 +10582,7 @@ function takeCard(c, again) {
   game.tech[c.x.id] = 1; deckClamp(); tellCard(c.x.name, c.x.lines[1], CATS[c.x.cat].color); sfx.boon(); say('good-choice', { chance: 0.16, delay: 0.5 });
 }
 function tellSewn(r) {                 // what that's done for you, once everything's moving again
-  if (game.state !== 'wave' || ann.mesh.visible) return; const h = HUE[r.hue], n = r.opens.length; announce(r.P.tier === 2 ? coreSays(r.core, r.P) : `${h.name} ${coreSays(r.core, r.P)}`, n && r.off.some(p => p.tier !== 2) ? `ON ${CORE[r.core].name}  ·  TIER 2 SQUARES OPEN` : r.both ? `ON ${CORE[r.core].name}  ·  OVERLAP` : `ON ${CORE[r.core].name}`, h.lt, 1.7, 0.22); say('good-choice', { chance: 0.16, delay: 0.5 });
+  if (game.state !== 'wave' || ann.mesh.visible) return; const h = HUE[r.hue], n = r.opens.length; announce(r.P.tier === 2 ? coreSays(r.core, r.P) : `${h.name} ${coreSays(r.core, r.P)}`, n && r.off.some(p => p.tier !== 2) ? `ON ${CORE[r.core].name}  ·  TIER 2 SQUARES OPEN` : r.P.tier === 2 ? 'ON EVERY ATTACK' : r.whole.length ? `ON ${CORE[r.core].name}  ·  ${r.whole.length > 1 ? r.whole.length + ' SQUARES' : 'A SQUARE'} COMPLETE` : `ON ${CORE[r.core].name}`, h.lit, 1.7, 0.22); say('good-choice', { chance: 0.16, delay: 0.5 });
 }
 function whatElse() {                  // the night has other things in it, and they turn up when you've just been paid. One at a time
   const R = game.road, c = game.clock;
@@ -10738,7 +10835,7 @@ function coachFight(t) {             // the first night or two: a word about eac
   const told = (bit, a, b) => { RAPID.hint |= bit; RAPID.told = t; announce(a, b, PAL.whiskey, 2.4, 0.34); };
   if (!(k & 4) && !RAPID.smokes && cigarReady()) told(4, "YOUR CIGAR'S FULL", 'LET GO OF BOTH GUNS, THEN PULL BOTH TRIGGERS');
   else if (!(k & 1) && !RAPID.used) told(1, 'KEEP THE TRIGGER HELD', 'RAPID FIRE, TILL THE GUN RUNS DRY');
-  else if (!(k & 8) && !RAPID.smokes && game.smoke > 0 && !cigarReady()) told(8, 'FILL YOUR CIGAR', 'HEADSHOTS, DOUBLES AND SKILL SHOTS DO IT');
+  else if (!(k & 8) && !RAPID.smokes && game.smoke > 0 && !cigarReady()) told(8, 'FILL YOUR CIGAR', 'HEADSHOTS, QUICK KILLS AND SKILL SHOTS DO IT');
   else if (!(k & 2) && !RAPID.thrown && game.wave > 1) told(2, 'THROW ONE AT THEM', 'SWING FORWARD, FINGER OFF THE GRIP: IT STUNS THEM');
 }
 function updateMonsters(gdt) {
@@ -10892,7 +10989,7 @@ function loop() {
     updateMonsters(gdt); updateInk(); updateHeaps(gdt); updateHell(gdt, dt); devilTalk(dt);
     updateWorld(gdt, dt, t);           // props, scenery fire, coins, debris, haints, the night's sounds
     updateBullets(gdt); updateEmpFx(gdt); flushDmg();
-    updateThrown(gdt); updateFoeStatus(gdt); updateDials(); updateBars(dt); updateSupplies(gdt, dt, t); updateBeacon(t); updateHex(gdt, t); updateDim(dt); updateVeil(dt); updateSew(dt, t); updateQuiltRings(gdt); if (!halted()) for (const h of handList) readyGlow(h, dt);
+    updateThrown(gdt); updateFoeStatus(gdt); updateDials(); updateBars(dt); updateSupplies(gdt, dt, t); updateBeacon(t); updateHex(gdt, t); updateDim(dt); updateVeil(dt); updateSew(dt, t); updateQuiltRings(gdt); updatePops(gdt > 0 ? gdt : dt); if (!halted()) for (const h of handList) readyGlow(h, dt);
     if (game.mode === 'relax') updateTargets(dt, t);
     updateBeams(dt);
     updateCasings(gdt);
@@ -10920,7 +11017,7 @@ loadDoorModel(); loadGuitarModel(); loadFoeModels();      // any foe models you'
 loadKitModels();                       // models/sweet-tea.glb, lighter.glb and cigar.glb, if you've dropped them in
 
 // handy for testing from the console
-window.GUNFU = { land: { LAY, lay, layTex, layShow, layBuild, hz, hzBuild, LAYBITS }, hvSay, collectDebt, supplies: { DROP, SUP, sendSupplies, shotSupplies, pay, supUp, segHitSupplies, clearSupplies, buildDrop, dropSpots, dropUp, supLeft, dropNote, dealThree, giveGift, drawBill, domeTex }, havenStock, stallInfo, nightK, nightGap, atOnce, tossTime, fire, hit: { AWAY, HEX, leaves, goAway, sendHex, hexKind, hexFx, wayOut, downRoad, byDoor, aimAssist, AIMED }, legs: { LEGS, legMarks, legMark, legHeld, fallApart, startLegs, legCount, legsLeft, legPoint, tripRawHead, hideSpots, collapseRawHead, hitSpot, segHitSpot }, quilt: { CORES, CORE, HUES, HUE, PATCH, TIER2, has, qs, qon, q2, q2all, t2Open, wouldDo, spotsFor, fits, newTier2, patchSays, patchName, patchKey, billSays, coreSays, drawQuilt, rustOn, boonAt, BOON_SFX, newQuilt, newPatch, rollSize, growShape, turned, tidy, sewOn, unpick, addUp, bestSpot, patchHit, t2Short, hueShort, openSew, closeSew, sew, sewTurn, sewPick, sewAim, cellAt, BOARD, boomReady, comboN, feeling, jugFull, jugEmpty, drawBoard, drawPatch, TILE, TILE_TEX, hueMark, drawMini, drawNine, quiltFull, SIZES, quiltRings }, ROAD, IRON, Monster, sendIron, ironDown, throwBack, nextPick, dealThree, bossTime, roadOn, letGo, visitHaven, drawVeil, veil, askRaw, askQueen, askJuke, roadStops, halted, cardSays, raiseCards, zone2: { ZONE2, HALL, HALL_L, Z2T, Z2FOES, Z2WAVES, Z2CAP, Z2, RATWAYS, RATDOORS, CHILLS, COCKWAYS, Z2WAYS, z2Spawn, z2Moon, z2w, z2p, z2Steal, z2GunBack, z2Flee, hallBuild, wallChill, inHall, lastWave }, haven, HAVEN, enterHaven, havenRaise, stallInfo, HV_PLACE, HV_TALK, HV_STALL, DOOR, segHitMonster, props, game, monsters, hands, spawnMonster, startWave, CFG, GUNS, BOONS, stat, KIT, desk, camera, scene, renderer,
+window.GUNFU = { land: { LAY, lay, layTex, layShow, layBuild, hz, hzBuild, LAYBITS }, hvSay, collectDebt, supplies: { DROP, SUP, sendSupplies, shotSupplies, pay, supUp, segHitSupplies, clearSupplies, buildDrop, dropSpots, dropUp, supLeft, dropNote, dealThree, giveGift, drawBill, domeTex }, havenStock, stallInfo, nightK, nightGap, atOnce, tossTime, fire, hit: { AWAY, HEX, leaves, goAway, sendHex, hexKind, hexFx, wayOut, downRoad, byDoor, aimAssist, AIMED }, legs: { LEGS, legMarks, legMark, legHeld, fallApart, startLegs, legCount, legsLeft, legPoint, tripRawHead, hideSpots, collapseRawHead, hitSpot, segHitSpot }, quilt: { CORES, CORE, HUES, HUE, PATCH, TIER2, has, qs, qon, q2, q2all, t2Open, wouldDo, spotsFor, fits, newTier2, patchSays, patchName, patchKey, billSays, coreSays, drawQuilt, rustOn, boonAt, BOON_SFX, sidesAt, shotHues, SHOT, POPS, arcs, firework, blast, sawBite, lightning, chainCall, wordInk, WORD, SKYBLUE, CHAINED, popup, announce, showTitle, stat, dmgPops, popups, bulletMesh, Z2HARD, TILE, newQuilt, newPatch, rollSize, growShape, turned, tidy, sewOn, unpick, addUp, bestSpot, patchHit, t2Short, hueShort, openSew, closeSew, sew, sewTurn, sewPick, sewAim, cellAt, BOARD, boomReady, comboN, feeling, jugFull, jugEmpty, drawBoard, drawPatch, TILE, TILE_TEX, hueMark, drawMini, drawNine, quiltFull, SIZES, quiltRings }, ROAD, IRON, Monster, sendIron, ironDown, throwBack, nextPick, dealThree, bossTime, roadOn, letGo, visitHaven, drawVeil, veil, askRaw, askQueen, askJuke, roadStops, halted, cardSays, raiseCards, zone2: { ZONE2, HALL, HALL_L, Z2T, Z2FOES, Z2WAVES, Z2CAP, Z2, RATWAYS, RATDOORS, CHILLS, COCKWAYS, Z2WAYS, z2Spawn, z2Moon, z2w, z2p, z2Steal, z2GunBack, z2Flee, hallBuild, wallChill, inHall, lastWave }, haven, HAVEN, enterHaven, havenRaise, stallInfo, HV_PLACE, HV_TALK, HV_STALL, DOOR, segHitMonster, props, game, monsters, hands, spawnMonster, startWave, CFG, GUNS, BOONS, stat, KIT, desk, camera, scene, renderer,
   hud, portals, selectables, thrownGuns, showCage, showBoons, pickChoice, freezeMonster, releaseGun, damageMonster, heal, hurtPlayer, feet,
   relax, targets, sign, coach, startRelax, gunModel: () => gunModel,
   audio: () => ({ actx, master, sfx, SYN, music, sound, gtr: GTR.length, crackle: !!crackleBuf, duckBus, voiceBus }), cage, CAGE, cageLight,
